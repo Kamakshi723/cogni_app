@@ -1,0 +1,21 @@
+
+Title: The Stroop Effect and Cognitive Control
+
+The Stroop Effect is a psychological phenomenon in which conflicting information interferes with a person's ability to respond quickly and accurately.
+
+In a colour-word Stroop task, participants identify the ink colour of a displayed word while ignoring the meaning of the word.
+
+A congruent trial occurs when the word and ink colour match. An incongruent trial occurs when they differ.
+
+Incongruent trials typically require more response time and may produce more errors because reading the word interferes with identifying its ink colour.
+
+The Stroop task is commonly used in cognitive psychology to investigate selective attention, response inhibition, and cognitive control.
+
+Reaction time is the duration between stimulus presentation and a participant's response. Accuracy is the proportion of responses that are correct.
+
+Performance can vary with factors such as task familiarity, fatigue, attention, and individual differences.
+
+A single Stroop game score cannot diagnose a cognitive impairment or neurological disorder.
+
+Reference:
+Stroop, J. R. (1935). Studies of interference in serial verbal reactions. Journal of Experimental Psychology, 18(6), 643-662.

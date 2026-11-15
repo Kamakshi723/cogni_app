@@ -1,0 +1,129 @@
+
+from fastapi import HTTPException
+from pydantic import BaseModel
+from rag.rag_pipeline import answer_question
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI
+from pydantic import BaseModel, Field
+from typing import Literal
+from contextlib import asynccontextmanager
+
+from ml.game_performance import evaluate_game
+from database.db import initialize_database, save_cognitive_session
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    initialize_database()
+    yield
+
+
+app = FastAPI(
+    title="Cogni Backend API",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+",
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
+
+
+class GameResult(BaseModel):
+    accuracy: float = Field(ge=0, le=100)
+    response_time: float = Field(gt=0)
+    difficulty: Literal["Easy", "Medium", "Hard"]
+    baseline_time: float = Field(gt=0)
+
+    # Optional so existing Flutter requests still work.
+    session_id: str | None = Field(default=None, min_length=1)
+
+
+@app.get("/")
+def home():
+    return {
+        "message": "Cogni Backend is running successfully!"
+    }
+
+
+@app.post("/evaluate-game")
+def evaluate_game_endpoint(result: GameResult):
+    evaluation = evaluate_game(
+        accuracy=result.accuracy,
+        response_time=result.response_time,
+        difficulty=result.difficulty,
+        baseline_time=result.baseline_time,
+    )
+
+    # Save only when Flutter supplies a session ID.
+    if result.session_id is not None:
+        save_cognitive_session(
+            session_id=result.session_id,
+            accuracy=result.accuracy,
+            response_time=result.response_time,
+            difficulty=result.difficulty,
+            baseline_time=result.baseline_time,
+            cognitive_score=evaluation["cognitive_score"],
+            next_difficulty=evaluation["next_difficulty"],
+        )
+
+    return evaluation
+
+@app.get("/cognitive-history")
+def get_cognitive_history():
+    from database.db import get_connection
+
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT
+                session_id,
+                accuracy,
+                response_time,
+                difficulty,
+                cognitive_score,
+                next_difficulty,
+                created_at
+            FROM cognitive_sessions
+            ORDER BY id DESC
+            LIMIT 100
+            """
+        ).fetchall()
+
+    return {
+        "sessions": [dict(row) for row in rows]
+    }
+
+class RAGQuery(BaseModel):
+    question: str
+
+
+@app.post("/rag/query")
+def rag_query(request: RAGQuery):
+    question = request.question.strip()
+
+    if not question:
+        raise HTTPException(
+            status_code=400,
+            detail="Question cannot be empty."
+        )
+
+    if len(question) > 1000:
+        raise HTTPException(
+            status_code=400,
+            detail="Question is too long."
+        )
+
+    try:
+        result = answer_question(question)
+        return result
+
+    except Exception as error:
+        print(f"RAG error: {error}")
+        raise HTTPException(
+            status_code=503,
+            detail="Research assistant temporarily unavailable."
+        )

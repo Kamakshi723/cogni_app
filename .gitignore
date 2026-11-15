@@ -43,3 +43,36 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Python environments
+**/venv/
+**/rag_venv/
+**/.venv/
+**/__pycache__/
+*.py[cod]
+
+# API keys and environment variables
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+*api_key*.txt
+*secret*.json
+
+# RAG generated vector database
+backend/rag/vector_store/
+
+# Local databases and temporary files
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Python testing and cache
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
