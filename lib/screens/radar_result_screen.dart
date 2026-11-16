@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../models/session_model.dart';
 import '../theme/app_colors.dart';

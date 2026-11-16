@@ -10,6 +10,7 @@ import 'delete_account_screen.dart';
 import 'disclaimer_screen.dart';
 import 'how_to_play_screen.dart';
 import 'privacy_policy_screen.dart';
+import 'research_assistant_screen.dart';
 
 class ProfileSettingsScreen extends StatelessWidget {
   const ProfileSettingsScreen({super.key});
@@ -358,6 +359,20 @@ class ProfileSettingsScreen extends StatelessWidget {
                 padding: EdgeInsets.zero,
                 child: Column(
                   children: [
+                    _buildListTile(
+                      'Cognitive Science Assistant (RAG)',
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => const ResearchAssistantScreen(),
+                          ),
+                        );
+                      },
+                      textPrimary: textPrimary,
+                      textSecondary: textSecondary,
+                    ),
+                    const Divider(height: 1),
                     _buildListTile(
                       'How to play',
                       onTap: () {

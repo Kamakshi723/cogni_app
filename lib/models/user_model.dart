@@ -17,7 +17,7 @@ class UserModel {
     required this.uid,
     required this.name,
     required this.email,
-    this.level = 1, // Start with Level 1
+    this.level = 1,
     this.isGuest = false,
     this.consentAccepted = false,
     this.consentAcceptedAt,

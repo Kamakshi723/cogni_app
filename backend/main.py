@@ -1,4 +1,13 @@
 
+import os
+from pathlib import Path
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parent / ".env", override=True)
+    load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=True)
+except Exception:
+    pass
+
 from fastapi import HTTPException
 from pydantic import BaseModel
 from rag.rag_pipeline import answer_question
@@ -25,10 +34,10 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+",
-    allow_credentials=False,
-    allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -123,7 +132,14 @@ def rag_query(request: RAGQuery):
 
     except Exception as error:
         print(f"RAG error: {error}")
+        err_str = str(error)
+        if "GEMINI_API_KEY" in err_str:
+            detail_msg = "GEMINI_API_KEY is missing. Please set it in PowerShell ($env:GEMINI_API_KEY='your-key') or in backend/.env"
+        elif "API_KEY_INVALID" in err_str or "API key not valid" in err_str:
+            detail_msg = "The configured GEMINI_API_KEY is invalid. Please check your key from Google AI Studio."
+        else:
+            detail_msg = f"Research assistant error: {err_str}"
         raise HTTPException(
             status_code=503,
-            detail="Research assistant temporarily unavailable."
+            detail=detail_msg
         )

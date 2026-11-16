@@ -22,7 +22,6 @@ class AuthProvider with ChangeNotifier {
     _isOffline = StorageService.isOfflineMode();
     _user = StorageService.getUser();
 
-    // 800ms minimum display per spec for Splash
     await Future.delayed(const Duration(milliseconds: 800));
 
     _isLoading = false;
@@ -31,7 +30,6 @@ class AuthProvider with ChangeNotifier {
 
   Future<bool> acceptConsent() async {
     if (_user == null) {
-      // Create guest or base user if not signed in yet starting at Level 1
       _user = UserModel(
         uid: const Uuid().v4(),
         name: 'Kashish',
@@ -69,7 +67,7 @@ class AuthProvider with ChangeNotifier {
       uid: const Uuid().v4(),
       name: name.trim().isEmpty ? 'Kashish' : name.trim(),
       email: email.trim(),
-      level: 1, // Start at Level 1
+      level: 1,
       isGuest: false,
       consentAccepted: true,
       consentAcceptedAt: DateTime.now(),
@@ -91,7 +89,6 @@ class AuthProvider with ChangeNotifier {
 
     await Future.delayed(const Duration(milliseconds: 600));
 
-    // Restore or create user
     final existingUser = StorageService.getUser();
     if (existingUser != null && existingUser.email == email.trim()) {
       _user = existingUser;
@@ -100,7 +97,7 @@ class AuthProvider with ChangeNotifier {
         uid: const Uuid().v4(),
         name: 'Kashish',
         email: email.trim(),
-        level: 1, // Start at Level 1
+        level: 1,
         isGuest: false,
         consentAccepted: true,
         consentAcceptedAt: DateTime.now(),
@@ -123,7 +120,7 @@ class AuthProvider with ChangeNotifier {
       uid: const Uuid().v4(),
       name: 'Kashish',
       email: 'kashish@example.com',
-      level: 1, // Start at Level 1
+      level: 1,
       isGuest: false,
       consentAccepted: true,
       consentAcceptedAt: DateTime.now(),
@@ -146,7 +143,7 @@ class AuthProvider with ChangeNotifier {
       uid: const Uuid().v4(),
       name: 'Guest Player',
       email: '',
-      level: 1, // Start at Level 1
+      level: 1,
       isGuest: true,
       consentAccepted: true,
       consentAcceptedAt: DateTime.now(),

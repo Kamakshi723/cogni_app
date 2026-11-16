@@ -79,13 +79,9 @@ class GameProvider with ChangeNotifier {
     _flashTimer?.cancel();
     _feedbackFlash = FlashState.none;
 
-    // Pick ink color randomly
     final colors = StroopItem.values;
     _currentInkColor = colors[_random.nextInt(colors.length)];
 
-    // Incongruent chance increases across 15 levels
-    // Level 1: 45% incongruent (gentle start)
-    // Level 15: 92% incongruent (high interference)
     final double incongruentChance = (0.45 + ((_currentLevel - 1) * 0.033)).clamp(0.4, 0.92);
     final bool makeIncongruent = _random.nextDouble() < incongruentChance;
 
@@ -99,10 +95,9 @@ class GameProvider with ChangeNotifier {
     _trialStartTime = DateTime.now();
     _timerProgress = 1.0;
 
-    // If scored trial, start countdown timer
     if (!isPractice) {
       final totalMs = scoredTrialDuration.inMilliseconds;
-      const intervalMs = 16; // ~60fps smooth linear progress
+      const intervalMs = 16;
       int elapsedMs = 0;
 
       _trialTimer = Timer.periodic(const Duration(milliseconds: intervalMs), (timer) {
@@ -151,7 +146,6 @@ class GameProvider with ChangeNotifier {
 
     notifyListeners();
 
-    // 220 ms feedback flash per spec
     _flashTimer = Timer(const Duration(milliseconds: 220), () {
       _feedbackFlash = FlashState.none;
       _advanceTrial(sound: sound, haptics: haptics);
@@ -205,12 +199,10 @@ class GameProvider with ChangeNotifier {
     final correctScored = scoredTrials.where((t) => t.isCorrect).toList();
     final timeouts = scoredTrials.where((t) => t.isTimeout).length;
 
-    // Accuracy (0-100)
     final accuracy = scoredTrials.isEmpty
         ? 0
         : ((correctScored.length / scoredTrials.length) * 100).round();
 
-    // Median RT (ms) for correct scored trials
     int medianRT = 0;
     if (correctScored.isNotEmpty) {
       final rts = correctScored.map((t) => t.reactionTimeMs).toList()..sort();
@@ -220,17 +212,13 @@ class GameProvider with ChangeNotifier {
       medianRT = scoredTrialDuration.inMilliseconds;
     }
 
-    // Speed calculation: normalized scale from RT
     int speed = 0;
     if (medianRT > 0) {
       final rawSpeed = 100 - (((medianRT - 400) / 1400) * 80).clamp(0, 95);
       speed = rawSpeed.round().clamp(5, 100);
     }
 
-    // Hero Score: 60% accuracy + 40% speed
     final score = ((0.6 * accuracy) + (0.4 * speed)).round().clamp(0, 100);
-
-    // Passing requirement to unlock next level: score >= 60 and accuracy >= 70%
     final bool isPassed = score >= 60 && accuracy >= 70;
 
     int newLevel = _currentLevel;

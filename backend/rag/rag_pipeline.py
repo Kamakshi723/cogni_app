@@ -1,12 +1,25 @@
 
 import os
+from pathlib import Path
+
+try:
+    from dotenv import load_dotenv
+    backend_dir = Path(__file__).resolve().parent.parent
+    load_dotenv(backend_dir / ".env", override=True)
+    load_dotenv(backend_dir.parent / ".env", override=True)
+except Exception:
+    pass
 
 from google import genai
 from google.genai import types
 from rag.retriever import retrieve
 
-# Gemini model recommended by your API error
-MODEL_NAME = "gemini-3.5-flash-lite"
+# Gemini model candidates with automatic fallback across tiers
+MODEL_CANDIDATES = [
+    os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+    "gemini-3.5-flash",
+    "gemini-2.5-flash",
+]
 
 
 def answer_question(question, top_k=3):
@@ -15,13 +28,17 @@ def answer_question(question, top_k=3):
     to generate an evidence-grounded explanation.
     """
 
-    # Check API key
+    # Check and clean API key
     api_key = os.getenv("GEMINI_API_KEY")
+    if api_key:
+        api_key = api_key.strip().strip('"').strip("'")
 
     if not api_key:
         raise RuntimeError(
-            "GEMINI_API_KEY is missing. Configure it in PowerShell."
+            "GEMINI_API_KEY is missing. Configure it in PowerShell or backend/.env"
         )
+
+    print(f"Using GEMINI_API_KEY prefix: {api_key[:6]}... (length: {len(api_key)})", flush=True)
 
     if not question.strip():
         raise ValueError("Question cannot be empty.")
@@ -105,19 +122,27 @@ RETRIEVED RESEARCH:
         )
     )
 
-    # STEP 5: Generate the answer
+    # STEP 5: Generate the answer with fallback support
+    answer = None
+    last_error = None
     try:
-        print("Sending request to Gemini...", flush=True)
+        for model_name in MODEL_CANDIDATES:
+            try:
+                print(f"Sending request to Gemini ({model_name})...", flush=True)
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt
+                )
+                print(f"Gemini response received from {model_name}!", flush=True)
+                answer = response.text
+                if answer:
+                    break
+            except Exception as e:
+                print(f"Model {model_name} failed: {e}")
+                last_error = e
 
-        response = client.models.generate_content(
-            model=MODEL_NAME,
-            contents=prompt
-        )
-
-        print("Gemini response received!", flush=True)
-
-        answer = response.text
-
+        if not answer and last_error:
+            raise last_error
     finally:
         client.close()
 

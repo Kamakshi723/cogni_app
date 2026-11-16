@@ -1,4 +1,3 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import '../services/storage_service.dart';
 import '../theme/app_colors.dart';
@@ -14,6 +13,7 @@ import 'radar_intro_screen.dart';
 import 'radar_level_tree_screen.dart';
 import 'logic_intro_screen.dart';
 import 'logic_level_tree_screen.dart';
+import 'research_assistant_screen.dart';
 
 class GamesLibraryScreen extends StatelessWidget {
   const GamesLibraryScreen({super.key});
@@ -59,6 +59,19 @@ class GamesLibraryScreen extends StatelessWidget {
           ),
         ),
         centerTitle: false,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.psychology_alt_rounded),
+            tooltip: 'Cognitive Science Lab',
+            color: isDark ? AppColors.darkAccent : AppColors.lightAccent,
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ResearchAssistantScreen()),
+              );
+            },
+          ),
+        ],
       ),
       body: SafeArea(
         child: SingleChildScrollView(

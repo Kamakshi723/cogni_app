@@ -64,7 +64,7 @@ class SessionDetailScreen extends StatelessWidget {
               ),
               const SizedBox(height: AppTheme.s4),
               Text(
-                'Colour Stroop · $levelStr',
+                '${session.gameName} · $levelStr',
                 style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w500,

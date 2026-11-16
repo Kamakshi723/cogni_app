@@ -6,7 +6,6 @@ import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import '../widgets/cogni_card.dart';
 import '../widgets/level_badge.dart';
-import '../widgets/primary_button.dart';
 import 'logic_play_screen.dart';
 
 class LogicIntroScreen extends StatelessWidget {

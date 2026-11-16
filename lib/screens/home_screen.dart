@@ -6,8 +6,6 @@ import '../services/storage_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import '../widgets/level_badge.dart';
-import '../widgets/primary_button.dart';
-import '../widgets/secondary_button.dart';
 import 'auth_screen.dart';
 import 'game_intro_screen.dart';
 import 'games_library_screen.dart';
@@ -16,6 +14,7 @@ import 'matrix_intro_screen.dart';
 import 'speed_tap_intro_screen.dart';
 import 'radar_intro_screen.dart';
 import 'logic_intro_screen.dart';
+import 'research_assistant_screen.dart';
 
 class HomeScreen extends StatelessWidget {
   final VoidCallback onNavigateToGames;
@@ -150,6 +149,34 @@ class HomeScreen extends StatelessWidget {
                   ),
                   const SizedBox(width: 8),
                   LevelBadge(level: highestUnlocked, isCompact: true),
+                  const SizedBox(width: 8),
+                  InkWell(
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const ResearchAssistantScreen(),
+                        ),
+                      );
+                    },
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.all(7),
+                      decoration: BoxDecoration(
+                        color: isDark ? AppColors.darkSurfaceAlt : const Color(0xFFEEF2FF),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: const Color(0xFF6366F1).withValues(alpha: 0.35),
+                          width: 1.0,
+                        ),
+                      ),
+                      child: const Icon(
+                        Icons.psychology_alt_rounded,
+                        color: Color(0xFF6366F1),
+                        size: 20,
+                      ),
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: AppTheme.s16),
@@ -706,6 +733,117 @@ class HomeScreen extends StatelessWidget {
                     },
                   ),
                 ],
+              ),
+
+              const SizedBox(height: AppTheme.s24),
+
+              // AI Cognitive Science Research Assistant Card
+              Container(
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [
+                      Color(0xFF312E81),
+                      Color(0xFF4338CA),
+                      Color(0xFF6366F1),
+                    ],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF4338CA).withValues(alpha: 0.35),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(AppTheme.radiusCard),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const ResearchAssistantScreen(),
+                        ),
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(AppTheme.s20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.18),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: const Icon(
+                                  Icons.psychology_rounded,
+                                  color: Colors.white,
+                                  size: 24,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white.withValues(alpha: 0.22),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: const Text(
+                                        'PUBMED RAG ASSISTANT',
+                                        style: TextStyle(
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.w800,
+                                          color: Colors.white,
+                                          letterSpacing: 0.5,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    const Text(
+                                      'Cognitive Science Lab',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.white,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const Icon(
+                                Icons.arrow_forward_ios_rounded,
+                                color: Colors.white70,
+                                size: 16,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Curious about the science behind your training? Ask evidence-grounded questions with citations to PubMed neuroscience papers.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: Colors.white,
+                              height: 1.4,
+                              fontWeight: FontWeight.w400,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ),
 
               const SizedBox(height: AppTheme.s32),

@@ -63,4 +63,6 @@ class AppColors {
   static const Color feedbackMiss = Color(0xFFF59E0B);
   static const Color deleteRed = Color(0xFFEF4444);
   static const Color goldStar = Color(0xFFFFB800);
+  static const Color correctGreen = Color(0xFF10B981);
+  static const Color errorRed = Color(0xFFEF4444);
 }
