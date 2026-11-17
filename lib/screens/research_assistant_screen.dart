@@ -70,8 +70,10 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
     });
 
     final online = await RagService.checkHealth();
+    final updatedBase = await RagService.getBaseUrl();
     if (!mounted) return;
     setState(() {
+      _currentBaseUrl = updatedBase;
       _isBackendOnline = online;
       _isCheckingHealth = false;
     });
@@ -80,8 +82,10 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
   Future<void> _checkHealth() async {
     setState(() => _isCheckingHealth = true);
     final online = await RagService.checkHealth();
+    final updatedBase = await RagService.getBaseUrl();
     if (!mounted) return;
     setState(() {
+      _currentBaseUrl = updatedBase;
       _isBackendOnline = online;
       _isCheckingHealth = false;
     });

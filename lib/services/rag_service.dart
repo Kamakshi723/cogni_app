@@ -134,15 +134,80 @@ class RagService {
     } catch (_) {}
   }
 
-  /// Check whether the Cogni FastAPI backend is online.
-  static Future<bool> checkHealth() async {
+  /// Probes an individual base URL to see if it responds with HTTP 200.
+  static Future<bool> _probeHealth(String base) async {
     try {
-      final base = await getBaseUrl();
       final uri = Uri.parse('$base/');
-      final res = await http.get(uri).timeout(const Duration(seconds: 4));
+      final res = await http.get(uri).timeout(const Duration(seconds: 3));
       return res.statusCode == 200;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Check whether the Cogni FastAPI backend is online, with automatic loopback fallback.
+  static Future<bool> checkHealth() async {
+    final base = await getBaseUrl();
+    if (await _probeHealth(base)) return true;
+
+    // Auto-fallback between 127.0.0.1 and localhost for browser origin compatibility
+    if (base.contains('127.0.0.1')) {
+      final alt = base.replaceFirst('127.0.0.1', 'localhost');
+      if (await _probeHealth(alt)) {
+        _cachedBaseUrl = alt;
+        return true;
+      }
+    } else if (base.contains('localhost')) {
+      final alt = base.replaceFirst('localhost', '127.0.0.1');
+      if (await _probeHealth(alt)) {
+        _cachedBaseUrl = alt;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Internal HTTP query execution
+  static Future<RagResponse> _performQuery(String base, String trimmed) async {
+    final uri = Uri.parse('$base/rag/query');
+
+    final response = await http
+        .post(
+          uri,
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          body: jsonEncode({'question': trimmed}),
+        )
+        .timeout(const Duration(seconds: 45));
+
+    if (response.statusCode == 200) {
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+      final answer = decoded['answer']?.toString() ?? 'No response received.';
+      final rawSources = decoded['sources'] as List<dynamic>? ?? [];
+      final sources = rawSources
+          .map((s) => RagSource.fromJson(s as Map<String, dynamic>))
+          .toList();
+
+      return RagResponse.success(answer: answer, sources: sources);
+    } else if (response.statusCode == 400) {
+      final decoded = _tryDecode(response.body);
+      final detail = decoded?['detail']?.toString() ?? 'Bad request.';
+      return RagResponse.failure(message: detail, statusCode: 400);
+    } else if (response.statusCode == 503) {
+      final decoded = _tryDecode(response.body);
+      final detail = decoded?['detail']?.toString() ??
+          'Research assistant temporarily unavailable. Ensure GEMINI_API_KEY is configured on the backend server.';
+      return RagResponse.failure(
+        message: '$detail\n\n(Tip: In PowerShell, run \$env:GEMINI_API_KEY="your-key" before launching uvicorn)',
+        statusCode: 503,
+      );
+    } else {
+      return RagResponse.failure(
+        message: 'Server error (status ${response.statusCode}): ${response.body}',
+        statusCode: response.statusCode,
+      );
     }
   }
 
@@ -153,61 +218,36 @@ class RagService {
       return RagResponse.failure(message: 'Question cannot be empty.');
     }
 
+    final base = await getBaseUrl();
     try {
-      final base = await getBaseUrl();
-      final uri = Uri.parse('$base/rag/query');
-
-      final response = await http
-          .post(
-            uri,
-            headers: {
-              'Content-Type': 'application/json',
-              'Accept': 'application/json',
-            },
-            body: jsonEncode({'question': trimmed}),
-          )
-          .timeout(const Duration(seconds: 45));
-
-      if (response.statusCode == 200) {
-        final decoded = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
-        final answer = decoded['answer']?.toString() ?? 'No response received.';
-        final rawSources = decoded['sources'] as List<dynamic>? ?? [];
-        final sources = rawSources
-            .map((s) => RagSource.fromJson(s as Map<String, dynamic>))
-            .toList();
-
-        return RagResponse.success(answer: answer, sources: sources);
-      } else if (response.statusCode == 400) {
-        final decoded = _tryDecode(response.body);
-        final detail = decoded?['detail']?.toString() ?? 'Bad request.';
-        return RagResponse.failure(message: detail, statusCode: 400);
-      } else if (response.statusCode == 503) {
-        final decoded = _tryDecode(response.body);
-        final detail = decoded?['detail']?.toString() ??
-            'Research assistant temporarily unavailable. Ensure GEMINI_API_KEY is configured on the backend server.';
-        return RagResponse.failure(
-          message: '$detail\n\n(Tip: In PowerShell, run \$env:GEMINI_API_KEY="your-key" before launching uvicorn)',
-          statusCode: 503,
-        );
-      } else {
-        return RagResponse.failure(
-          message: 'Server error (status ${response.statusCode}): ${response.body}',
-          statusCode: response.statusCode,
-        );
-      }
+      return await _performQuery(base, trimmed);
     } on TimeoutException {
       return RagResponse.failure(
         message: 'The request timed out. Generating scientific responses with Gemini may take a moment. Please verify your internet connection and backend status.',
         isNetworkError: true,
       );
     } catch (e) {
-      final base = _cachedBaseUrl ?? getDefaultBaseUrl();
+      // Auto-fallback check between 127.0.0.1 and localhost
+      String? alt;
+      if (base.contains('127.0.0.1')) {
+        alt = base.replaceFirst('127.0.0.1', 'localhost');
+      } else if (base.contains('localhost')) {
+        alt = base.replaceFirst('localhost', '127.0.0.1');
+      }
+
+      if (alt != null) {
+        try {
+          final res = await _performQuery(alt, trimmed);
+          _cachedBaseUrl = alt;
+          return res;
+        } catch (_) {}
+      }
+
       return RagResponse.failure(
         message: 'Could not connect to Cogni backend at $base.\n\n'
             'Ensure the FastAPI server is running:\n'
-            '1. Open PowerShell\n'
-            '2. cd backend\n'
-            '3. uvicorn main:app --port 8001',
+            '1. Double-click "start_backend.bat" in backend/, OR\n'
+            '2. Run: .\\rag_venv\\Scripts\\python.exe -m uvicorn main:app --port 8001',
         isNetworkError: true,
       );
     }
