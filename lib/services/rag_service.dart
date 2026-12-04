@@ -86,6 +86,17 @@ class RagService {
   static const String _prefKeyBaseUrl = 'cogni_backend_base_url';
   static String? _cachedBaseUrl;
 
+  @visibleForTesting
+  static http.Client? clientOverride;
+
+  static http.Client _getClient() => clientOverride ?? http.Client();
+
+  static void _disposeClient(http.Client client) {
+    if (clientOverride == null) {
+      client.close();
+    }
+  }
+
   /// Returns the appropriate default URL depending on the platform.
   /// Android emulator uses 10.0.2.2; Web, desktop, and iOS simulator use 127.0.0.1.
   static String getDefaultBaseUrl() {
@@ -134,123 +145,145 @@ class RagService {
     } catch (_) {}
   }
 
+  /// Build ordered candidate base URLs so stale saved settings or loopback aliases recover automatically.
+  static List<String> _candidateUrls(String base) {
+    final candidates = <String>[base];
+    if (base.contains('127.0.0.1')) {
+      candidates.add(base.replaceFirst('127.0.0.1', 'localhost'));
+    } else if (base.contains('localhost')) {
+      candidates.add(base.replaceFirst('localhost', '127.0.0.1'));
+    }
+    final def = getDefaultBaseUrl();
+    if (!candidates.contains(def)) {
+      candidates.add(def);
+    }
+    return candidates;
+  }
+
   /// Probes an individual base URL to see if it responds with HTTP 200.
   static Future<bool> _probeHealth(String base) async {
+    final client = _getClient();
     try {
       final uri = Uri.parse('$base/');
-      final res = await http.get(uri).timeout(const Duration(seconds: 3));
+      final res = await client.get(uri).timeout(const Duration(seconds: 3));
       return res.statusCode == 200;
     } catch (_) {
       return false;
+    } finally {
+      _disposeClient(client);
     }
   }
 
-  /// Check whether the Cogni FastAPI backend is online, with automatic loopback fallback.
+  /// Check whether the Cogni FastAPI backend is online, with automatic fallback.
   static Future<bool> checkHealth() async {
     final base = await getBaseUrl();
-    if (await _probeHealth(base)) return true;
-
-    // Auto-fallback between 127.0.0.1 and localhost for browser origin compatibility
-    if (base.contains('127.0.0.1')) {
-      final alt = base.replaceFirst('127.0.0.1', 'localhost');
-      if (await _probeHealth(alt)) {
-        _cachedBaseUrl = alt;
-        return true;
-      }
-    } else if (base.contains('localhost')) {
-      final alt = base.replaceFirst('localhost', '127.0.0.1');
-      if (await _probeHealth(alt)) {
-        _cachedBaseUrl = alt;
+    for (final candidate in _candidateUrls(base)) {
+      if (await _probeHealth(candidate)) {
+        _cachedBaseUrl = candidate;
         return true;
       }
     }
     return false;
   }
 
-  /// Internal HTTP query execution
-  static Future<RagResponse> _performQuery(String base, String trimmed) async {
-    final uri = Uri.parse('$base/rag/query');
+  /// Internal HTTP query execution.
+  static Future<RagResponse> _performQuery(
+    String base,
+    String trimmed, {
+    List<Map<String, String>>? history,
+  }) async {
+    final client = _getClient();
+    try {
+      final uri = Uri.parse('$base/rag/query');
+      final payload = <String, dynamic>{'question': trimmed};
+      if (history != null && history.isNotEmpty) {
+        payload['history'] = history;
+      }
 
-    final response = await http
-        .post(
-          uri,
-          headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-          },
-          body: jsonEncode({'question': trimmed}),
-        )
-        .timeout(const Duration(seconds: 45));
+      final response = await client
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 45));
 
-    if (response.statusCode == 200) {
-      final decoded = jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
-      final answer = decoded['answer']?.toString() ?? 'No response received.';
-      final rawSources = decoded['sources'] as List<dynamic>? ?? [];
-      final sources = rawSources
-          .map((s) => RagSource.fromJson(s as Map<String, dynamic>))
-          .toList();
+      if (response.statusCode == 200) {
+        final decoded =
+            jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+        final answer =
+            decoded['answer']?.toString() ?? 'No response received.';
+        final rawSources = decoded['sources'] as List<dynamic>? ?? [];
+        final sources = rawSources
+            .map((s) => RagSource.fromJson(s as Map<String, dynamic>))
+            .toList();
 
-      return RagResponse.success(answer: answer, sources: sources);
-    } else if (response.statusCode == 400) {
-      final decoded = _tryDecode(response.body);
-      final detail = decoded?['detail']?.toString() ?? 'Bad request.';
-      return RagResponse.failure(message: detail, statusCode: 400);
-    } else if (response.statusCode == 503) {
-      final decoded = _tryDecode(response.body);
-      final detail = decoded?['detail']?.toString() ??
-          'Research assistant temporarily unavailable. Ensure GEMINI_API_KEY is configured on the backend server.';
-      return RagResponse.failure(
-        message: '$detail\n\n(Tip: In PowerShell, run \$env:GEMINI_API_KEY="your-key" before launching uvicorn)',
-        statusCode: 503,
-      );
-    } else {
-      return RagResponse.failure(
-        message: 'Server error (status ${response.statusCode}): ${response.body}',
-        statusCode: response.statusCode,
-      );
+        return RagResponse.success(answer: answer, sources: sources);
+      } else if (response.statusCode == 400) {
+        final decoded = _tryDecode(response.body);
+        final detail = decoded?['detail']?.toString() ?? 'Bad request.';
+        return RagResponse.failure(message: detail, statusCode: 400);
+      } else if (response.statusCode == 503) {
+        final decoded = _tryDecode(response.body);
+        final detail = decoded?['detail']?.toString() ??
+            'Research assistant temporarily unavailable. Ensure GEMINI_API_KEY is configured on the backend server.';
+        return RagResponse.failure(
+          message:
+              '$detail\n\n(Tip: Check backend/.env contains a valid GEMINI_API_KEY)',
+          statusCode: 503,
+        );
+      } else {
+        return RagResponse.failure(
+          message:
+              'Server error (status ${response.statusCode}): ${response.body}',
+          statusCode: response.statusCode,
+        );
+      }
+    } finally {
+      _disposeClient(client);
     }
   }
 
   /// Query the PubMed RAG cognitive assistant.
-  static Future<RagResponse> queryResearch(String question) async {
+  static Future<RagResponse> queryResearch(
+    String question, {
+    List<Map<String, String>>? history,
+  }) async {
     final trimmed = question.trim();
     if (trimmed.isEmpty) {
       return RagResponse.failure(message: 'Question cannot be empty.');
     }
 
     final base = await getBaseUrl();
-    try {
-      return await _performQuery(base, trimmed);
-    } on TimeoutException {
-      return RagResponse.failure(
-        message: 'The request timed out. Generating scientific responses with Gemini may take a moment. Please verify your internet connection and backend status.',
-        isNetworkError: true,
-      );
-    } catch (e) {
-      // Auto-fallback check between 127.0.0.1 and localhost
-      String? alt;
-      if (base.contains('127.0.0.1')) {
-        alt = base.replaceFirst('127.0.0.1', 'localhost');
-      } else if (base.contains('localhost')) {
-        alt = base.replaceFirst('localhost', '127.0.0.1');
-      }
+    final candidates = _candidateUrls(base);
+    Object? lastError;
 
-      if (alt != null) {
-        try {
-          final res = await _performQuery(alt, trimmed);
-          _cachedBaseUrl = alt;
-          return res;
-        } catch (_) {}
+    for (final candidate in candidates) {
+      try {
+        final res = await _performQuery(candidate, trimmed, history: history);
+        _cachedBaseUrl = candidate;
+        return res;
+      } on TimeoutException {
+        return RagResponse.failure(
+          message:
+              'The request timed out. Generating scientific responses with Gemini may take a moment. Please verify your internet connection and backend status.',
+          isNetworkError: true,
+        );
+      } catch (e) {
+        lastError = e;
       }
-
-      return RagResponse.failure(
-        message: 'Could not connect to Cogni backend at $base.\n\n'
-            'Ensure the FastAPI server is running:\n'
-            '1. Double-click "start_backend.bat" in backend/, OR\n'
-            '2. Run: .\\rag_venv\\Scripts\\python.exe -m uvicorn main:app --port 8001',
-        isNetworkError: true,
-      );
     }
+
+    return RagResponse.failure(
+      message: 'Could not connect to Cogni backend at $base.\n\n'
+          'To start automatically, launch the app with "run_chrome.bat" or "run_windows.bat", '
+          'or run "backend\\start_backend.bat".\n\n'
+          'Details: $lastError',
+      isNetworkError: true,
+    );
   }
 
   static Map<String, dynamic>? _tryDecode(String raw) {
@@ -261,13 +294,13 @@ class RagService {
     }
   }
 
-  /// Preset scientific prompts curated for the 5 cognitive training protocols.
+  /// Preset scientific prompts curated for cognitive training & viva defense.
   static const List<String> starterPrompts = [
     'Why does the Stroop effect cause cognitive interference?',
-    'How does working memory training transfer to everyday tasks?',
+    'How does adaptive ML difficulty improve neuroplasticity?',
+    'What do recent 2024–2026 studies show on cognitive training transfer?',
     'What are the neural mechanisms of rapid response inhibition?',
     'How does visual multi-object tracking engage spatial attention?',
-    'What is task-switching cost and cognitive flexibility in logic tasks?',
-    'Does regular cognitive training improve fluid intelligence?',
+    'Why are non-linear learning curves observed in reaction time tasks?',
   ];
 }

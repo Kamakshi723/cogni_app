@@ -1,5 +1,6 @@
 
 import os
+import threading
 from pathlib import Path
 try:
     from dotenv import load_dotenv
@@ -9,21 +10,25 @@ except Exception:
     pass
 
 from fastapi import HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from rag.rag_pipeline import answer_question
+from rag.retriever import warmup as warmup_rag, get_corpus_stats
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import FastAPI
-from pydantic import BaseModel, Field
 from typing import Literal
 from contextlib import asynccontextmanager
 
 from ml.game_performance import evaluate_game
+from ml.nonlinear_analytics import analyze_session_curves
+from ml.train_models import BENCHMARKS_PATH
 from database.db import initialize_database, save_cognitive_session
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     initialize_database()
+    # Warm up embeddings + vector store in background so port 8001 binds immediately
+    threading.Thread(target=warmup_rag, daemon=True).start()
     yield
 
 
@@ -53,8 +58,21 @@ class GameResult(BaseModel):
 
 @app.get("/")
 def home():
+    stats = get_corpus_stats()
     return {
-        "message": "Cogni Backend is running successfully!"
+        "message": "Cogni Backend is running successfully!",
+        "rag_ready": stats.get("ready", False),
+        "corpus_count": stats.get("corpus_count", 0),
+    }
+
+
+@app.get("/health")
+def health():
+    stats = get_corpus_stats()
+    return {
+        "status": "ok",
+        "rag_ready": stats.get("ready", False),
+        "corpus_count": stats.get("corpus_count", 0),
     }
 
 
@@ -106,8 +124,34 @@ def get_cognitive_history():
         "sessions": [dict(row) for row in rows]
     }
 
+
+class NonLinearCurvesRequest(BaseModel):
+    scores: list[float] = Field(default_factory=list)
+    median_rts: list[float] = Field(default_factory=list)
+    accuracies: list[float] = Field(default_factory=list)
+
+
+@app.post("/analytics/non-linear-curves")
+def non_linear_curves(payload: NonLinearCurvesRequest):
+    return analyze_session_curves(
+        scores=payload.scores,
+        median_rts=payload.median_rts,
+        accuracies=payload.accuracies,
+    )
+
+
+@app.get("/analytics/model-metrics")
+def get_model_metrics():
+    import json
+    if not BENCHMARKS_PATH.exists():
+        raise HTTPException(status_code=404, detail="Model benchmarks not trained yet.")
+    with open(BENCHMARKS_PATH, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
 class RAGQuery(BaseModel):
     question: str
+    history: list[dict[str, str]] | None = None
 
 
 @app.post("/rag/query")
@@ -127,7 +171,7 @@ def rag_query(request: RAGQuery):
         )
 
     try:
-        result = answer_question(question)
+        result = answer_question(question, history=request.history)
         return result
 
     except Exception as error:

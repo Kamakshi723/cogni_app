@@ -1,0 +1,118 @@
+{
+  "dataset_size": 3600,
+  "train_size": 2880,
+  "test_size": 720,
+  "cv_folds": 5,
+  "feature_count": 14,
+  "feature_names": [
+    "accuracy",
+    "response_time",
+    "difficulty_num",
+    "baseline_time",
+    "time_ratio",
+    "speed_index",
+    "speed_accuracy_product",
+    "yerkes_dodson_load",
+    "log_rt_excess",
+    "timeout_risk",
+    "difficulty_x_accuracy",
+    "rt_inverse",
+    "fatigue_proxy",
+    "composite_score"
+  ],
+  "models": [
+    {
+      "model_name": "Logistic Regression (Linear Baseline)",
+      "is_nonlinear": false,
+      "cv_accuracy_mean": 97.01,
+      "cv_accuracy_std": 0.62,
+      "test_accuracy": 97.22,
+      "macro_f1": 96.56,
+      "roc_auc": 99.82,
+      "train_time_ms": 4960.7
+    },
+    {
+      "model_name": "RBF Support Vector Machine (Non-Linear)",
+      "is_nonlinear": true,
+      "cv_accuracy_mean": 96.91,
+      "cv_accuracy_std": 0.42,
+      "test_accuracy": 96.94,
+      "macro_f1": 96.12,
+      "roc_auc": 99.78,
+      "train_time_ms": 4098.3
+    },
+    {
+      "model_name": "Random Forest (Tree Ensemble)",
+      "is_nonlinear": true,
+      "cv_accuracy_mean": 97.26,
+      "cv_accuracy_std": 0.57,
+      "test_accuracy": 97.36,
+      "macro_f1": 96.82,
+      "roc_auc": 99.85,
+      "train_time_ms": 5237.6
+    },
+    {
+      "model_name": "Gradient Boosting (Non-Linear Boosting)",
+      "is_nonlinear": true,
+      "cv_accuracy_mean": 96.91,
+      "cv_accuracy_std": 0.61,
+      "test_accuracy": 97.64,
+      "macro_f1": 97.18,
+      "roc_auc": 99.86,
+      "train_time_ms": 25141.3
+    },
+    {
+      "model_name": "MLP Neural Network (Deep Non-Linear)",
+      "is_nonlinear": true,
+      "cv_accuracy_mean": 97.19,
+      "cv_accuracy_std": 0.42,
+      "test_accuracy": 97.22,
+      "macro_f1": 96.62,
+      "roc_auc": 99.82,
+      "train_time_ms": 7699.5
+    },
+    {
+      "model_name": "Stacking Ensemble (Proposed)",
+      "is_nonlinear": true,
+      "cv_accuracy_mean": 97.5,
+      "cv_accuracy_std": 0.63,
+      "test_accuracy": 97.5,
+      "macro_f1": 96.99,
+      "roc_auc": 99.83,
+      "train_time_ms": 94885.3
+    }
+  ],
+  "stacking_classification_report": {
+    "-1": {
+      "precision": 0.9777777777777777,
+      "recall": 0.9850746268656716,
+      "f1-score": 0.9814126394052045,
+      "support": 402.0
+    },
+    "0": {
+      "precision": 0.9436619718309859,
+      "recall": 0.9305555555555556,
+      "f1-score": 0.9370629370629371,
+      "support": 144.0
+    },
+    "1": {
+      "precision": 0.9942196531791907,
+      "recall": 0.9885057471264368,
+      "f1-score": 0.9913544668587896,
+      "support": 174.0
+    },
+    "accuracy": 0.975,
+    "macro avg": {
+      "precision": 0.9718864675959847,
+      "recall": 0.9680453098492213,
+      "f1-score": 0.9699433477756437,
+      "support": 720.0
+    },
+    "weighted avg": {
+      "precision": 0.9749280698104277,
+      "recall": 0.975,
+      "f1-score": 0.974945307238034,
+      "support": 720.0
+    }
+  }
+}

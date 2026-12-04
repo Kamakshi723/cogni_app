@@ -3,6 +3,8 @@ import 'dart:math';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/user_model.dart';
 import '../models/session_model.dart';
+import '../models/trial_model.dart';
+import '../theme/stroop_colors.dart';
 
 class StorageService {
   static const String _userKey = 'cogni_user_data';
@@ -388,5 +390,95 @@ class StorageService {
 
   static Future<void> setOfflineMode(bool offline) async {
     await prefs.setBool(_isOfflineModeKey, offline);
+  }
+
+  /// Populates realistic progressive psychometric sessions across all 5 cognitive games
+  /// reflecting non-linear exponential RT decay and adaptive mastery growth for analytics demo/testing.
+  static Future<void> seedVivaDemoSessions() async {
+    final now = DateTime.now();
+    final rng = Random(42);
+    final items = StroopItem.values;
+
+    List<TrialModel> buildDemoTrials(int baseRt, int accuracyPct) {
+      return List.generate(20, (idx) {
+        final tNum = idx + 1;
+        final w = items[idx % items.length];
+        final ink = items[(idx + (idx % 3 == 0 ? 0 : 1)) % items.length];
+        final isCorrect = ((idx * 17 + accuracyPct) % 100) < accuracyPct;
+        // Intra-session non-linear warmup dip then mild late-trial fatigue rise
+        final uCurve = 45 * pow((idx - 8) / 10.0, 2);
+        final rt = (baseRt + uCurve + rng.nextInt(55) - 25).round().clamp(260, 1450);
+        return TrialModel(
+          trialNumber: tNum,
+          isPractice: false,
+          word: w,
+          inkColor: ink,
+          selectedColor: isCorrect ? ink : items[(ink.index + 1) % items.length],
+          reactionTimeMs: rt,
+          isCorrect: isCorrect,
+          isTimeout: false,
+        );
+      });
+    }
+
+    Future<void> seedGame(
+      String key,
+      String unlockKey,
+      String gameName,
+      int count,
+      int startRt,
+      int asymptoteRt,
+      double startScore,
+    ) async {
+      final list = <SessionModel>[];
+      int lvl = 1;
+      for (int i = 0; i < count; i++) {
+        // Exponential RT decay: RT(i) = asym + (start - asym) * exp(-0.28 * i)
+        final rt = (asymptoteRt + (startRt - asymptoteRt) * exp(-0.28 * i) + (rng.nextDouble() * 18 - 9))
+            .round()
+            .clamp(280, 1250);
+        // Sigmoidal / saturating learning curve for score & accuracy
+        final progress = 1.0 - exp(-0.24 * i);
+        final score = (startScore + (93.0 - startScore) * progress + (rng.nextDouble() * 4 - 2))
+            .round()
+            .clamp(40, 99);
+        final acc = (64 + 31 * progress + (rng.nextDouble() * 4 - 2)).round().clamp(50, 100);
+        final spd = (100.0 * 750.0 / rt).round().clamp(35, 99);
+        final lvlBefore = lvl;
+        final lvlChange = (score >= 78 && lvl < 15 && i % 2 == 1) ? 1 : 0;
+        final lvlAfter = (lvlBefore + lvlChange).clamp(1, 15);
+        lvl = lvlAfter;
+
+        list.add(
+          SessionModel(
+            id: 'demo_${gameName.toLowerCase().replaceAll(' ', '_')}_$i',
+            userId: getUser()?.uid ?? 'demo_user',
+            gameName: gameName,
+            score: score,
+            speed: spd,
+            accuracy: acc,
+            medianRT: rt,
+            levelBefore: lvlBefore,
+            levelAfter: lvlAfter,
+            levelChange: lvlChange,
+            totalTrials: 20,
+            scoredTrials: 20,
+            correctTrials: (20 * acc / 100).round().clamp(1, 20),
+            timeouts: acc < 70 ? 2 : 0,
+            createdAt: now.subtract(Duration(hours: (count - i) * 14)),
+            trials: gameName == 'Colour Stroop' ? buildDemoTrials(rt, acc) : const [],
+          ),
+        );
+      }
+      final sorted = list.reversed.toList();
+      await prefs.setString(key, jsonEncode(sorted.map((s) => s.toJson()).toList()));
+      await prefs.setInt(unlockKey, lvl);
+    }
+
+    await seedGame(_sessionsKey, _unlockedLevelKey, 'Colour Stroop', 10, 820, 420, 52);
+    await seedGame(_matrixSessionsKey, _matrixUnlockedLevelKey, 'Memory Matrix', 7, 890, 480, 56);
+    await seedGame(_speedTapSessionsKey, _speedTapUnlockedLevelKey, 'Speed Tap', 8, 690, 390, 58);
+    await seedGame(_radarSessionsKey, _radarUnlockedLevelKey, 'Focus Radar', 6, 860, 510, 54);
+    await seedGame(_logicSessionsKey, _logicUnlockedLevelKey, 'Logic Flow', 7, 940, 530, 50);
   }
 }

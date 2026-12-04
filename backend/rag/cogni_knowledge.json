@@ -1,0 +1,42 @@
+[
+  {
+    "pmid": "COGNI-ARCH-01",
+    "title": "Cogni System Architecture & Technology Stack",
+    "year": "2026",
+    "topics": ["cogni_architecture", "system_design", "rag_pipeline", "flutter", "fastapi"],
+    "source_url": "https://github.com/Kamakshi723/cogni_app",
+    "abstract": "Cogni is a cross-platform digital cognitive assessment and adaptive training platform built with a Flutter frontend (Chrome Web, Windows Desktop, Android/iOS) and a FastAPI (Python 3.14) backend. It features five clinical-paradigm cognitive games: Colour Stroop (selective attention & interference control), Memory Matrix (visuospatial working memory), Speed Tap (Go/No-Go psychomotor vigilance & response inhibition), Focus Radar (multi-object visual tracking & spatial attention), and Logic Flow (set-shifting & cognitive flexibility). Persistent storage combines client-side SharedPreferences session telemetry with backend SQLite storage (cogni.db), an adaptive Scikit-Learn ML scoring engine, non-linear psychometric curve analytics, and a ChromaDB + SentenceTransformers (all-MiniLM-L6-v2) + Google Gemini RAG assistant."
+  },
+  {
+    "pmid": "COGNI-ML-02",
+    "title": "Cogni Adaptive ML Engine, Non-Linear Models & Scoring Equations",
+    "year": "2026",
+    "topics": ["machine_learning", "adaptive_difficulty", "nonlinear_models", "cognitive_score"],
+    "source_url": "https://github.com/Kamakshi723/cogni_app",
+    "abstract": "Cogni computes an objective 0-100 cognitive composite score using: S_score = 0.60 * Accuracy + 0.25 * min(100, (T_baseline / T_response) * 100) + 0.15 * (Difficulty_Weight * 100), where Difficulty_Weight is 0.50 (Easy), 0.75 (Medium), and 1.00 (Hard). For adaptive difficulty progression (Level Down=-1, Hold=0, Level Up=+1), Cogni trains non-linear Scikit-Learn classifiers including RBF Support Vector Machines (SVM), Random Forests, Gradient Boosting, Multi-Layer Perceptrons (MLP), and a Stacking Ensemble over 14 engineered features capturing non-linear interactions such as Speed-Accuracy Ratio, Reaction Time Variability (ex-Gaussian skewness), Fatigue Drift Slope, Time Ratio (T_response / T_baseline), and Difficulty Load. Unlike purely linear Logistic Regression, non-linear models capture Yerkes-Dodson inverted-U arousal and Hick-Hyman reaction-time dynamics."
+  },
+  {
+    "pmid": "COGNI-NONLINEAR-03",
+    "title": "Non-Linear Psychometric Analytics & Learning Curves in Cogni",
+    "year": "2026",
+    "topics": ["nonlinear_graph", "learning_curve", "speed_accuracy_tradeoff", "analytics"],
+    "source_url": "https://github.com/Kamakshi723/cogni_app",
+    "abstract": "Human cognitive skill acquisition and reaction-time improvements follow non-linear trajectories rather than straight lines. Cogni models three core non-linear psychometric relationships both in the FastAPI /analytics/non-linear-curves endpoint and in interactive Flutter fl_chart visualizations: (1) Exponential Reaction-Time Decay / Power-Law Learning Curve: RT(n) = a + b * exp(-c * n), showing rapid initial neuroplastic gains followed by asymptotic consolidation; (2) Quadratic Polynomial Learning Curve for Score Progression with Coefficient of Determination (R-squared); and (3) Non-Linear Speed-Accuracy Tradeoff Curve (Sigmoidal Pareto frontier) and Yerkes-Dodson Cognitive Flow Zone mapping median reaction time (ms) against precision accuracy (%). Per-session trial data also captures non-linear intra-session vigilance fatigue drift."
+  },
+  {
+    "pmid": "COGNI-GAMES-04",
+    "title": "Neurocognitive Domains Across Cogni's Five Training Protocols",
+    "year": "2026",
+    "topics": ["stroop", "memory_matrix", "speed_tap", "focus_radar", "logic_flow", "clinical_paradigms"],
+    "source_url": "https://github.com/Kamakshi723/cogni_app",
+    "abstract": "Each Cogni game targets an established neuropsychological paradigm across 15 progressive difficulty levels: (1) Colour Stroop assesses Dorsolateral Prefrontal Cortex (DLPFC) and Anterior Cingulate Cortex (ACC) conflict resolution under congruent vs incongruent color-word interference; (2) Memory Matrix assesses visuospatial sketchpad working memory span (n-grid recall); (3) Speed Tap implements a rapid Go/No-Go paradigm measuring psychomotor vigilance, median reaction latency in milliseconds, omission errors, and impulsive commission errors; (4) Focus Radar trains sustained spatial attention and multiple object tracking (MOT) capacity across moving targets and distractors; (5) Logic Flow evaluates Wisconsin Card Sorting / task-switching cognitive flexibility and rule-reversal latency."
+  },
+  {
+    "pmid": "COGNI-RAG-05",
+    "title": "Cogni Hybrid PubMed RAG Architecture & Clinical Safety Guardrails",
+    "year": "2026",
+    "topics": ["rag_pipeline", "chromadb", "gemini", "hallucination_mitigation", "pubmed"],
+    "source_url": "https://github.com/Kamakshi723/cogni_app",
+    "abstract": "To eliminate LLM hallucinations in cognitive science education, Cogni uses a Hybrid Retrieval-Augmented Generation (RAG) architecture. Peer-reviewed PubMed abstracts (spanning classic benchmarks through 2024-2026 clinical studies) alongside Cogni technical specifications are embedded into 384-dimensional dense vectors via SentenceTransformer (all-MiniLM-L6-v2) stored in a persistent ChromaDB vector index. At query time, dense cosine similarity is fused with lexical keyword overlap and publication-recency re-ranking to retrieve the top-6 most relevant sources, which constrain Google Gemini generation with numbered inline citations [1]-[6] and strict clinical guardrails (no medical diagnosis, no unsupported IQ/general-intelligence claims)."
+  }
+]

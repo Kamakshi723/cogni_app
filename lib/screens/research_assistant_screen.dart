@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/rag_service.dart';
@@ -41,6 +42,7 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
   bool _isCheckingHealth = false;
   bool? _isBackendOnline;
   String _currentBaseUrl = '';
+  Timer? _reconnectTimer;
 
   @override
   void initState() {
@@ -56,9 +58,36 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
 
   @override
   void dispose() {
+    _reconnectTimer?.cancel();
     _textController.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  void _startAutoReconnectIfNeeded(bool online) {
+    if (online) {
+      _reconnectTimer?.cancel();
+      _reconnectTimer = null;
+    } else if (_reconnectTimer == null || !_reconnectTimer!.isActive) {
+      _reconnectTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
+        if (!mounted || _isBackendOnline == true) {
+          _reconnectTimer?.cancel();
+          return;
+        }
+        final ok = await RagService.checkHealth();
+        if (!mounted) return;
+        if (ok) {
+          final updatedBase = await RagService.getBaseUrl();
+          if (!mounted) return;
+          setState(() {
+            _currentBaseUrl = updatedBase;
+            _isBackendOnline = true;
+            _isCheckingHealth = false;
+          });
+          _reconnectTimer?.cancel();
+        }
+      });
+    }
   }
 
   Future<void> _initBackendStatus() async {
@@ -77,6 +106,7 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
       _isBackendOnline = online;
       _isCheckingHealth = false;
     });
+    _startAutoReconnectIfNeeded(online);
   }
 
   Future<void> _checkHealth() async {
@@ -89,6 +119,7 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
       _isBackendOnline = online;
       _isCheckingHealth = false;
     });
+    _startAutoReconnectIfNeeded(online);
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -122,6 +153,20 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
 
     _textController.clear();
 
+    // Collect recent non-error turns for multi-turn panel follow-ups
+    final history = _messages
+        .where((m) => !m.isError)
+        .toList()
+        .reversed
+        .take(6)
+        .toList()
+        .reversed
+        .map((m) => {
+              'role': m.isUser ? 'user' : 'assistant',
+              'content': m.text,
+            })
+        .toList();
+
     setState(() {
       _messages.add(
         ChatMessage(
@@ -134,7 +179,7 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
     });
     _scrollToBottom();
 
-    final response = await RagService.queryResearch(cleanQuery);
+    final response = await RagService.queryResearch(cleanQuery, history: history);
 
     if (!mounted) return;
 
@@ -166,6 +211,7 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
         );
       }
     });
+    _startAutoReconnectIfNeeded(_isBackendOnline == true);
 
     _scrollToBottom();
   }
@@ -361,13 +407,21 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Backend offline. Start server: `uvicorn main:app --port 8001`',
+                        'Backend offline. Use run_chrome.bat / start_backend.bat (retrying automatically...)',
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.errorRed),
                       ),
                     ),
                     TextButton(
                       style: TextButton.styleFrom(
-                        padding: EdgeInsets.zero,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: _checkHealth,
+                      child: const Text('Retry', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    ),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
                         visualDensity: VisualDensity.compact,
                       ),
                       onPressed: _showConfigureUrlDialog,
