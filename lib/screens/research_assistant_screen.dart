@@ -245,9 +245,11 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Configure where the Flutter app connects for RAG science queries.',
+                'Configure where the Flutter app connects for RAG science queries.\n\n'
+                '• Same phone via Hotspot/Wi-Fi: enter the laptop IP shown in start_backend.bat (e.g. http://192.168.1.5:8001)\n'
+                '• Android Emulator: use http://10.0.2.2:8001',
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 12,
                   color: isDark ? AppColors.darkTextSecondary : AppColors.lightTextSecondary,
                 ),
               ),

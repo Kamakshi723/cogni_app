@@ -71,3 +71,6 @@ backend/rag/vector_store/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# Compiled Android APK binaries (rebuildable via flutter build apk --release)
+*.apk

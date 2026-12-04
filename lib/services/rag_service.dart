@@ -157,6 +157,9 @@ class RagService {
     if (!candidates.contains(def)) {
       candidates.add(def);
     }
+    if (!candidates.contains('http://127.0.0.1:8001')) {
+      candidates.add('http://127.0.0.1:8001');
+    }
     return candidates;
   }
 
