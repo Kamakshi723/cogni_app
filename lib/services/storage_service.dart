@@ -449,6 +449,10 @@ class StorageService {
         final lvlAfter = (lvlBefore + lvlChange).clamp(1, 15);
         lvl = lvlAfter;
 
+        // Spread demo sessions cleanly across all 7 recent days (6 days ago -> Today)
+        final dayOffset = count <= 1 ? 0 : (((count - 1 - i) * 6) / (count - 1)).round();
+        final sessionTime = now.subtract(Duration(days: dayOffset, hours: (i % 2) * 3));
+
         list.add(
           SessionModel(
             id: 'demo_${gameName.toLowerCase().replaceAll(' ', '_')}_$i',
@@ -465,7 +469,7 @@ class StorageService {
             scoredTrials: 20,
             correctTrials: (20 * acc / 100).round().clamp(1, 20),
             timeouts: acc < 70 ? 2 : 0,
-            createdAt: now.subtract(Duration(hours: (count - i) * 14)),
+            createdAt: sessionTime,
             trials: gameName == 'Colour Stroop' ? buildDemoTrials(rt, acc) : const [],
           ),
         );

@@ -1,9 +1,6 @@
-import 'dart:math';
-import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/session_model.dart';
-import '../services/analytics_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
 import '../widgets/cogni_card.dart';
@@ -128,11 +125,6 @@ class SessionDetailScreen extends StatelessWidget {
                 ),
               ),
 
-              if (session.trials.isNotEmpty) ...[
-                const SizedBox(height: AppTheme.s24),
-                _buildTrialFatigueChart(accent, textPrimary, textSecondary),
-              ],
-
               const SizedBox(height: AppTheme.s32),
 
               // Notes Section
@@ -211,102 +203,6 @@ class SessionDetailScreen extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildTrialFatigueChart(Color accent, Color textPrimary, Color textSecondary) {
-    final scored = session.trials.where((t) => !t.isPractice).toList();
-    final list = scored.isNotEmpty ? scored : session.trials;
-    final rts = list.map((t) => t.reactionTimeMs.toDouble()).toList();
-    final spots = List.generate(rts.length, (i) => FlSpot(i.toDouble(), rts[i]));
-    final fit = AnalyticsService.fitExponentialRtDecay(rts);
-    final minY = max(120.0, rts.reduce(min) - 60.0);
-    final maxY = rts.reduce(max) + 60.0;
-
-    return CogniCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'TRIAL-BY-TRIAL LATENCY DRIFT',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.4,
-              color: textSecondary,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '${fit.equation} (Intra-session adaptation)',
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: accent),
-          ),
-          const SizedBox(height: AppTheme.s16),
-          SizedBox(
-            height: 155,
-            child: LineChart(
-              LineChartData(
-                minY: minY,
-                maxY: maxY,
-                gridData: const FlGridData(show: true, drawVerticalLine: false),
-                titlesData: FlTitlesData(
-                  topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  leftTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      reservedSize: 42,
-                      getTitlesWidget: (v, _) => Text(
-                        '${v.toInt()}ms',
-                        style: TextStyle(fontSize: 10, color: textSecondary),
-                      ),
-                    ),
-                  ),
-                  bottomTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      interval: max(1, (spots.length / 4).floor()).toDouble(),
-                      getTitlesWidget: (v, _) => Text(
-                        'T${v.toInt() + 1}',
-                        style: TextStyle(fontSize: 10, color: textSecondary),
-                      ),
-                    ),
-                  ),
-                ),
-                borderData: FlBorderData(show: false),
-                lineBarsData: [
-                  LineChartBarData(
-                    spots: spots,
-                    isCurved: false,
-                    color: accent.withValues(alpha: 0.35),
-                    barWidth: 1.5,
-                    dotData: FlDotData(
-                      show: true,
-                      getDotPainter: (_, _, _, index) {
-                        final ok = list[index].isCorrect;
-                        return FlDotCirclePainter(
-                          radius: 3,
-                          color: ok ? const Color(0xFF10B981) : const Color(0xFFE5484D),
-                          strokeWidth: 1,
-                          strokeColor: Colors.white,
-                        );
-                      },
-                    ),
-                  ),
-                  if (fit.curveSpots.isNotEmpty)
-                    LineChartBarData(
-                      spots: fit.curveSpots,
-                      isCurved: true,
-                      color: accent,
-                      barWidth: 2.5,
-                      dotData: const FlDotData(show: false),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 

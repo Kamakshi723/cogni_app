@@ -23,7 +23,7 @@ void main() {
     RagService.clientOverride = null;
   });
 
-  testWidgets('ProgressScreen loads demo curves and renders non-linear & radar charts',
+  testWidgets('ProgressScreen loads 7-day demo progress and renders single non-linear chart',
       (WidgetTester tester) async {
     await tester.binding.setSurfaceSize(const Size(900, 1400));
 
@@ -33,21 +33,18 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('No sessions recorded yet'), findsOneWidget);
-    expect(find.text('Load Demo Non-Linear Analytics'), findsOneWidget);
+    expect(find.text('Load 7-Day Demo Progress'), findsOneWidget);
 
-    await tester.tap(find.text('Load Demo Non-Linear Analytics'));
+    await tester.tap(find.text('Load 7-Day Demo Progress'));
     await tester.pumpAndSettle();
 
-    expect(find.text('NON-LINEAR LEARNING & FORECAST CURVE'), findsOneWidget);
-    expect(find.text('EXPONENTIAL RT DECAY (POWER-LAW)'), findsOneWidget);
-    expect(find.text('NON-LINEAR SPEED-ACCURACY TRADEOFF'), findsOneWidget);
-    expect(find.text('5-DOMAIN COGNITIVE RADAR'), findsOneWidget);
-    expect(find.text('ML ADAPTIVE ENGINE (5-FOLD CV)'), findsOneWidget);
+    expect(find.text('PAST 7 DAYS PROGRESS'), findsOneWidget);
+    expect(find.textContaining('NON-LINEAR'), findsOneWidget);
 
     await tester.binding.setSurfaceSize(null);
   });
 
-  testWidgets('SessionDetailScreen renders intra-session trial latency drift chart',
+  testWidgets('SessionDetailScreen renders clean session stats without extra charts',
       (WidgetTester tester) async {
     await StorageService.seedVivaDemoSessions();
     final session = StorageService.getSessions().first;
@@ -57,8 +54,8 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('TRIAL-BY-TRIAL LATENCY DRIFT'), findsOneWidget);
-    expect(find.textContaining('Intra-session adaptation'), findsOneWidget);
+    expect(find.text('Median RT'), findsOneWidget);
+    expect(find.text('TRIAL-BY-TRIAL LATENCY DRIFT'), findsNothing);
   });
 
   testWidgets('ResearchAssistantScreen displays Online status and answers mocked query',
@@ -91,7 +88,6 @@ void main() {
 
     expect(find.text('Online (RAG Active)'), findsOneWidget);
 
-    // Tap first starter prompt chip
     await tester.tap(find.text(RagService.starterPrompts.first));
     await tester.pumpAndSettle();
 

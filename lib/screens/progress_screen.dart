@@ -26,19 +26,6 @@ class ProgressScreen extends StatefulWidget {
 class _ProgressScreenState extends State<ProgressScreen> {
   // 0: All, 1: Stroop, 2: Matrix, 3: Speed, 4: Radar, 5: Logic
   int _selectedGameIndex = 0;
-  List<MlModelBenchmark> _benchmarks = const [];
-
-  @override
-  void initState() {
-    super.initState();
-    _loadBenchmarks();
-  }
-
-  Future<void> _loadBenchmarks() async {
-    final rows = await AnalyticsService.fetchModelBenchmarks();
-    if (!mounted) return;
-    setState(() => _benchmarks = rows);
-  }
 
   Future<void> _loadDemoData() async {
     await StorageService.seedVivaDemoSessions();
@@ -46,7 +33,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
     setState(() {});
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('Loaded 38 progressive sessions across 5 games with non-linear curves!'),
+        content: Text('Loaded past 7 days demo progress across all 5 games!'),
         behavior: SnackBarBehavior.floating,
         duration: Duration(seconds: 3),
       ),
@@ -177,6 +164,71 @@ class _ProgressScreenState extends State<ProgressScreen> {
     }
   }
 
+  /// Aggregates sessions into daily points over the past 7 calendar days (0 = 6 days ago, 6 = Today)
+  /// and fits a smooth non-linear quadratic trendline across active days.
+  ({
+    List<FlSpot> dailySpots,
+    List<FlSpot> nonlinearCurveSpots,
+    List<DateTime> dayDates,
+    String equation,
+    double rSquared,
+  }) _buildSevenDayProgress(List<SessionModel> sessions) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final dayDates = List.generate(7, (i) => today.subtract(Duration(days: 6 - i)));
+
+    final buckets = List.generate(7, (_) => <double>[]);
+    for (final s in sessions) {
+      final d = DateTime(s.createdAt.year, s.createdAt.month, s.createdAt.day);
+      final diff = today.difference(d).inDays;
+      if (diff >= 0 && diff < 7) {
+        final idx = 6 - diff;
+        buckets[idx].add(s.score.toDouble());
+      }
+    }
+
+    final dailySpots = <FlSpot>[];
+    final activeScores = <double>[];
+    for (int i = 0; i < 7; i++) {
+      if (buckets[i].isNotEmpty) {
+        final avg = buckets[i].reduce((a, b) => a + b) / buckets[i].length;
+        dailySpots.add(FlSpot(i.toDouble(), avg));
+        activeScores.add(avg);
+      }
+    }
+
+    if (dailySpots.length < 3) {
+      return (
+        dailySpots: dailySpots,
+        nonlinearCurveSpots: dailySpots,
+        dayDates: dayDates,
+        equation: activeScores.isEmpty
+            ? 'No sessions in past 7 days'
+            : 'Need 3+ active days for curve fit',
+        rSquared: 0.0,
+      );
+    }
+
+    // Fit quadratic curve over active day indices mapped smoothly onto the 0..6 timeline
+    final fit = AnalyticsService.fitQuadraticLearningCurve(activeScores);
+    final firstX = dailySpots.first.x;
+    final lastX = dailySpots.last.x;
+    final spanX = max(1.0, lastX - firstX);
+    final maxFitX = max(1.0, (activeScores.length - 1).toDouble());
+
+    final mappedCurve = fit.curveSpots
+        .map((pt) => FlSpot(firstX + (pt.x / maxFitX) * spanX, pt.y))
+        .toList();
+
+    return (
+      dailySpots: dailySpots,
+      nonlinearCurveSpots: mappedCurve,
+      dayDates: dayDates,
+      equation: fit.equation,
+      rSquared: fit.rSquared,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -188,44 +240,38 @@ class _ProgressScreenState extends State<ProgressScreen> {
     final activeFilter = _filters[_selectedGameIndex];
     final activeColor = activeFilter.color;
 
-    final stroopSessions = StorageService.getSessions();
-    final matrixSessions = StorageService.getMatrixSessions();
-    final speedSessions = StorageService.getSpeedTapSessions();
-    final radarSessions = StorageService.getRadarSessions();
-    final logicSessions = StorageService.getLogicSessions();
-
     List<SessionModel> filteredSessions = [];
     int currentLevel = 1;
 
     switch (_selectedGameIndex) {
       case 1:
-        filteredSessions = stroopSessions;
+        filteredSessions = StorageService.getSessions();
         currentLevel = StorageService.getHighestUnlockedLevel();
         break;
       case 2:
-        filteredSessions = matrixSessions;
+        filteredSessions = StorageService.getMatrixSessions();
         currentLevel = StorageService.getMatrixHighestUnlockedLevel();
         break;
       case 3:
-        filteredSessions = speedSessions;
+        filteredSessions = StorageService.getSpeedTapSessions();
         currentLevel = StorageService.getSpeedTapHighestUnlockedLevel();
         break;
       case 4:
-        filteredSessions = radarSessions;
+        filteredSessions = StorageService.getRadarSessions();
         currentLevel = StorageService.getRadarHighestUnlockedLevel();
         break;
       case 5:
-        filteredSessions = logicSessions;
+        filteredSessions = StorageService.getLogicSessions();
         currentLevel = StorageService.getLogicHighestUnlockedLevel();
         break;
       case 0:
       default:
         final all = <SessionModel>[
-          ...stroopSessions,
-          ...matrixSessions,
-          ...speedSessions,
-          ...radarSessions,
-          ...logicSessions,
+          ...StorageService.getSessions(),
+          ...StorageService.getMatrixSessions(),
+          ...StorageService.getSpeedTapSessions(),
+          ...StorageService.getRadarSessions(),
+          ...StorageService.getLogicSessions(),
         ];
         all.sort((a, b) => b.createdAt.compareTo(a.createdAt));
         filteredSessions = all;
@@ -244,38 +290,14 @@ class _ProgressScreenState extends State<ProgressScreen> {
         ? filteredSessions.map((s) => s.score).reduce(max)
         : 0;
 
-    // Chronological order (oldest -> newest) for mathematical curve fitting
-    final chronological = filteredSessions.reversed.toList();
-    final rawScoreSpots = <FlSpot>[];
-    final rawRtSpots = <FlSpot>[];
-    final scoreVals = <double>[];
-    final rtVals = <double>[];
-
-    for (int i = 0; i < chronological.length; i++) {
-      final s = chronological[i];
-      rawScoreSpots.add(FlSpot(i.toDouble(), s.score.toDouble()));
-      rawRtSpots.add(FlSpot(i.toDouble(), s.medianRT.toDouble()));
-      scoreVals.add(s.score.toDouble());
-      rtVals.add(s.medianRT.toDouble());
-    }
-
-    final scoreCurve = AnalyticsService.fitQuadraticLearningCurve(scoreVals);
-    final rtDecayCurve = AnalyticsService.fitExponentialRtDecay(rtVals);
-    final speedAccEnvelope = AnalyticsService.computeSpeedAccuracyEnvelope(chronological);
-    final domainScores = AnalyticsService.computeDomainRadarScores(
-      stroop: stroopSessions,
-      matrix: matrixSessions,
-      speedTap: speedSessions,
-      radar: radarSessions,
-      logic: logicSessions,
-    );
+    final sevenDay = _buildSevenDayProgress(filteredSessions);
 
     return Scaffold(
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
         title: Text(
-          'Progress & Analytics',
+          'Progress',
           style: TextStyle(
             fontSize: 24,
             fontWeight: FontWeight.w700,
@@ -290,7 +312,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
               onPressed: _loadDemoData,
               icon: Icon(Icons.auto_graph_rounded, size: 18, color: activeColor),
               label: Text(
-                'Demo Curves',
+                'Demo Data',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
@@ -375,8 +397,8 @@ class _ProgressScreenState extends State<ProgressScreen> {
                   icon: activeFilter.icon,
                   title: 'No sessions recorded yet',
                   description: _selectedGameIndex == 0
-                      ? 'Play a game or tap "Load Demo Analytics" below to inspect non-linear cognitive learning curves.'
-                      : 'Complete a level in ${activeFilter.name} or load sample curves to view charts.',
+                      ? 'Play a game or load 7-day demo progress to see your non-linear trend.'
+                      : 'Complete a level in ${activeFilter.name} to view your 7-day progress curve.',
                   buttonText: 'Play ${activeFilter.shortName}',
                   onAction: () => _navigateToGameIntro(_selectedGameIndex),
                 ),
@@ -385,7 +407,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                   child: OutlinedButton.icon(
                     onPressed: _loadDemoData,
                     icon: const Icon(Icons.auto_graph_rounded, size: 18),
-                    label: const Text('Load Demo Non-Linear Analytics'),
+                    label: const Text('Load 7-Day Demo Progress'),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: activeColor,
                       side: BorderSide(color: activeColor),
@@ -398,7 +420,170 @@ class _ProgressScreenState extends State<ProgressScreen> {
                 ),
                 const SizedBox(height: 36),
               ] else ...[
-                // 3 Stat Tiles at Top
+                // ONLY ONE CLEAN GRAPH: Past 7 Days Non-Linear Progress
+                CogniCard(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'PAST 7 DAYS PROGRESS',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    letterSpacing: 0.4,
+                                    color: textSecondary,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  sevenDay.dailySpots.length >= 3
+                                      ? '${sevenDay.equation}  (R² = ${sevenDay.rSquared.toStringAsFixed(2)})'
+                                      : sevenDay.equation,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: activeColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: activeColor.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(AppTheme.radiusPill),
+                            ),
+                            child: Text(
+                              'NON-LINEAR · ${activeFilter.shortName.toUpperCase()}',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: activeColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppTheme.s20),
+                      SizedBox(
+                        height: 200,
+                        child: sevenDay.dailySpots.isEmpty
+                            ? Center(
+                                child: Text(
+                                  'No sessions in the past 7 days yet.',
+                                  style: TextStyle(fontSize: 13, color: textSecondary),
+                                ),
+                              )
+                            : LineChart(
+                                LineChartData(
+                                  minX: 0,
+                                  maxX: 6,
+                                  minY: 0,
+                                  maxY: 100,
+                                  gridData: FlGridData(
+                                    show: true,
+                                    drawVerticalLine: false,
+                                    horizontalInterval: 25,
+                                    getDrawingHorizontalLine: (_) => FlLine(
+                                      color: border.withValues(alpha: 0.7),
+                                      strokeWidth: 1,
+                                    ),
+                                  ),
+                                  titlesData: FlTitlesData(
+                                    topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                    rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                                    leftTitles: AxisTitles(
+                                      sideTitles: SideTitles(
+                                        showTitles: true,
+                                        interval: 25,
+                                        reservedSize: 32,
+                                        getTitlesWidget: (val, _) => Text(
+                                          val.toInt().toString(),
+                                          style: TextStyle(
+                                            color: textSecondary,
+                                            fontSize: 11,
+                                            fontFeatures: const [FontFeature.tabularFigures()],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    bottomTitles: AxisTitles(
+                                      sideTitles: SideTitles(
+                                        showTitles: true,
+                                        interval: 1,
+                                        getTitlesWidget: (val, _) {
+                                          final idx = val.toInt();
+                                          if (idx < 0 || idx >= 7) return const SizedBox.shrink();
+                                          final label = idx == 6
+                                              ? 'Today'
+                                              : DateFormat('E').format(sevenDay.dayDates[idx]);
+                                          return Padding(
+                                            padding: const EdgeInsets.only(top: 6),
+                                            child: Text(
+                                              label,
+                                              style: TextStyle(
+                                                color: idx == 6 ? activeColor : textSecondary,
+                                                fontSize: 10.5,
+                                                fontWeight: idx == 6 ? FontWeight.w700 : FontWeight.w500,
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                  borderData: FlBorderData(show: false),
+                                  lineBarsData: [
+                                    // Smooth non-linear polynomial trend curve
+                                    if (sevenDay.nonlinearCurveSpots.length >= 2)
+                                      LineChartBarData(
+                                        spots: sevenDay.nonlinearCurveSpots,
+                                        isCurved: true,
+                                        curveSmoothness: 0.4,
+                                        color: activeColor,
+                                        barWidth: 3.0,
+                                        belowBarData: BarAreaData(
+                                          show: true,
+                                          color: activeColor.withValues(alpha: 0.14),
+                                        ),
+                                        dotData: const FlDotData(show: false),
+                                      ),
+                                    // Daily average points
+                                    LineChartBarData(
+                                      spots: sevenDay.dailySpots,
+                                      isCurved: false,
+                                      barWidth: 0,
+                                      color: Colors.transparent,
+                                      dotData: FlDotData(
+                                        show: true,
+                                        getDotPainter: (_, _, _, _) => FlDotCirclePainter(
+                                          radius: 4.5,
+                                          color: activeColor,
+                                          strokeWidth: 2,
+                                          strokeColor: Colors.white,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                const SizedBox(height: AppTheme.s16),
+
+                // 3 Stat Tiles
                 Row(
                   children: [
                     Expanded(
@@ -433,63 +618,7 @@ class _ProgressScreenState extends State<ProgressScreen> {
                   ],
                 ),
 
-                const SizedBox(height: AppTheme.s16),
-
-                // GRAPH 1: Non-Linear Quadratic Score Learning & Forecast Curve
-                _buildNonLinearLearningCard(
-                  rawSpots: rawScoreSpots,
-                  fit: scoreCurve,
-                  activeColor: activeColor,
-                  activeFilterName: activeFilter.name,
-                  textPrimary: textPrimary,
-                  textSecondary: textSecondary,
-                  border: border,
-                ),
-
-                const SizedBox(height: AppTheme.s16),
-
-                // GRAPH 2: Non-Linear Exponential Reaction Time Decay Curve
-                _buildRtDecayCard(
-                  rawRtSpots: rawRtSpots,
-                  fit: rtDecayCurve,
-                  rtValues: rtVals,
-                  textPrimary: textPrimary,
-                  textSecondary: textSecondary,
-                  border: border,
-                ),
-
-                const SizedBox(height: AppTheme.s16),
-
-                // GRAPH 3: Non-Linear Speed-Accuracy Pareto & Yerkes-Dodson Curve
-                _buildSpeedAccuracyCard(
-                  envelope: speedAccEnvelope,
-                  textPrimary: textPrimary,
-                  textSecondary: textSecondary,
-                  border: border,
-                ),
-
-                const SizedBox(height: AppTheme.s16),
-
-                // GRAPH 4: 5-Domain Neurocognitive Radar Chart
-                _buildDomainRadarCard(
-                  domainScores: domainScores,
-                  textPrimary: textPrimary,
-                  textSecondary: textSecondary,
-                  border: border,
-                ),
-
-                const SizedBox(height: AppTheme.s16),
-
-                // ML Benchmarks Card
-                if (_benchmarks.isNotEmpty) ...[
-                  _buildMlBenchmarksCard(
-                    benchmarks: _benchmarks,
-                    textPrimary: textPrimary,
-                    textSecondary: textSecondary,
-                    border: border,
-                  ),
-                  const SizedBox(height: AppTheme.s20),
-                ],
+                const SizedBox(height: AppTheme.s24),
 
                 // Recent Sessions Header
                 Row(
@@ -635,635 +764,6 @@ class _ProgressScreenState extends State<ProgressScreen> {
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildNonLinearLearningCard({
-    required List<FlSpot> rawSpots,
-    required NonLinearFitResult fit,
-    required Color activeColor,
-    required String activeFilterName,
-    required Color textPrimary,
-    required Color textSecondary,
-    required Color border,
-  }) {
-    final maxX = max(1.0, (rawSpots.length - 1).toDouble() + (fit.forecastSpots.isNotEmpty ? 2.0 : 0.0));
-    return CogniCard(
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'NON-LINEAR LEARNING & FORECAST CURVE',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.4,
-                        color: textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '${fit.equation}   (R² = ${fit.rSquared.toStringAsFixed(2)})',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: activeColor,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              _pillBadge(activeFilterName.toUpperCase(), activeColor),
-            ],
-          ),
-          const SizedBox(height: AppTheme.s16),
-          SizedBox(
-            height: 190,
-            child: LineChart(
-              LineChartData(
-                minX: 0,
-                maxX: maxX,
-                minY: 0,
-                maxY: 100,
-                gridData: FlGridData(
-                  show: true,
-                  drawVerticalLine: false,
-                  horizontalInterval: 25,
-                  getDrawingHorizontalLine: (value) => FlLine(
-                    color: border.withValues(alpha: 0.65),
-                    strokeWidth: 1,
-                  ),
-                ),
-                titlesData: FlTitlesData(
-                  topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  leftTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      interval: 25,
-                      reservedSize: 32,
-                      getTitlesWidget: (val, _) => Text(
-                        val.toInt().toString(),
-                        style: TextStyle(color: textSecondary, fontSize: 11),
-                      ),
-                    ),
-                  ),
-                  bottomTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      interval: max(1, (maxX / 5).floor()).toDouble(),
-                      getTitlesWidget: (val, _) {
-                        final idx = val.toInt();
-                        if (idx < 0 || idx > maxX.toInt()) return const SizedBox.shrink();
-                        final label = idx >= rawSpots.length ? '+${idx - rawSpots.length + 1}' : '#${idx + 1}';
-                        return Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Text(
-                            label,
-                            style: TextStyle(
-                              color: idx >= rawSpots.length ? activeColor : textSecondary,
-                              fontSize: 10,
-                              fontWeight: idx >= rawSpots.length ? FontWeight.w700 : FontWeight.w500,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                borderData: FlBorderData(show: false),
-                lineBarsData: [
-                  // Actual raw points (soft dots)
-                  LineChartBarData(
-                    spots: rawSpots,
-                    isCurved: false,
-                    color: activeColor.withValues(alpha: 0.32),
-                    barWidth: 1.5,
-                    dotData: FlDotData(
-                      show: true,
-                      getDotPainter: (_, _, _, _) => FlDotCirclePainter(
-                        radius: 3.2,
-                        color: activeColor.withValues(alpha: 0.75),
-                        strokeWidth: 1,
-                        strokeColor: Colors.white,
-                      ),
-                    ),
-                  ),
-                  // Non-linear smooth quadratic curve
-                  if (fit.curveSpots.isNotEmpty)
-                    LineChartBarData(
-                      spots: fit.curveSpots,
-                      isCurved: true,
-                      curveSmoothness: 0.35,
-                      color: activeColor,
-                      barWidth: 3.0,
-                      belowBarData: BarAreaData(
-                        show: true,
-                        color: activeColor.withValues(alpha: 0.12),
-                      ),
-                      dotData: const FlDotData(show: false),
-                    ),
-                  // Dashed 2-session predictive trajectory
-                  if (fit.forecastSpots.length >= 2)
-                    LineChartBarData(
-                      spots: fit.forecastSpots,
-                      isCurved: true,
-                      color: const Color(0xFF10B981),
-                      barWidth: 2.5,
-                      dashArray: [6, 4],
-                      dotData: FlDotData(
-                        show: true,
-                        getDotPainter: (_, _, _, _) => FlDotCirclePainter(
-                          radius: 3.0,
-                          color: const Color(0xFF10B981),
-                          strokeWidth: 1.2,
-                          strokeColor: Colors.white,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              _legendDot(activeColor, 'Polynomial Fit'),
-              const SizedBox(width: 14),
-              _legendDot(activeColor.withValues(alpha: 0.55), 'Raw Sessions'),
-              const SizedBox(width: 14),
-              _legendDot(const Color(0xFF10B981), 'Dashed Forecast'),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildRtDecayCard({
-    required List<FlSpot> rawRtSpots,
-    required NonLinearFitResult fit,
-    required List<double> rtValues,
-    required Color textPrimary,
-    required Color textSecondary,
-    required Color border,
-  }) {
-    const curveColor = Color(0xFF06B6D4);
-    final minRt = rtValues.isNotEmpty ? (rtValues.reduce(min) - 80).clamp(150.0, 1500.0) : 200.0;
-    final maxRt = rtValues.isNotEmpty ? (rtValues.reduce(max) + 80).clamp(400.0, 2200.0) : 1000.0;
-    final gainMs = rtValues.length >= 2 ? (rtValues.first - rtValues.last).round() : 0;
-
-    return CogniCard(
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'EXPONENTIAL RT DECAY (POWER-LAW)',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.4,
-                        color: textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '${fit.equation}   (R² = ${fit.rSquared.toStringAsFixed(2)})',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: curveColor,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              _pillBadge(
-                gainMs >= 0 ? '-${gainMs}ms faster' : '+${gainMs.abs()}ms',
-                gainMs >= 0 ? const Color(0xFF10B981) : const Color(0xFFF59E0B),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppTheme.s16),
-          SizedBox(
-            height: 175,
-            child: LineChart(
-              LineChartData(
-                minY: minRt,
-                maxY: maxRt,
-                gridData: FlGridData(
-                  show: true,
-                  drawVerticalLine: false,
-                  getDrawingHorizontalLine: (_) => FlLine(
-                    color: border.withValues(alpha: 0.65),
-                    strokeWidth: 1,
-                  ),
-                ),
-                titlesData: FlTitlesData(
-                  topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  leftTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      reservedSize: 44,
-                      getTitlesWidget: (val, _) => Text(
-                        '${val.toInt()}ms',
-                        style: TextStyle(color: textSecondary, fontSize: 10),
-                      ),
-                    ),
-                  ),
-                  bottomTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      interval: max(1, (rawRtSpots.length / 5).floor()).toDouble(),
-                      getTitlesWidget: (val, _) {
-                        final idx = val.toInt();
-                        if (idx < 0 || idx >= rawRtSpots.length) return const SizedBox.shrink();
-                        return Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Text(
-                            '#${idx + 1}',
-                            style: TextStyle(color: textSecondary, fontSize: 10),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                ),
-                borderData: FlBorderData(show: false),
-                lineBarsData: [
-                  LineChartBarData(
-                    spots: rawRtSpots,
-                    isCurved: false,
-                    color: curveColor.withValues(alpha: 0.30),
-                    barWidth: 1.5,
-                    dotData: FlDotData(
-                      show: true,
-                      getDotPainter: (_, _, _, _) => FlDotCirclePainter(
-                        radius: 3.0,
-                        color: curveColor.withValues(alpha: 0.8),
-                        strokeWidth: 1,
-                        strokeColor: Colors.white,
-                      ),
-                    ),
-                  ),
-                  if (fit.curveSpots.isNotEmpty)
-                    LineChartBarData(
-                      spots: fit.curveSpots,
-                      isCurved: true,
-                      curveSmoothness: 0.35,
-                      color: curveColor,
-                      barWidth: 3.0,
-                      belowBarData: BarAreaData(
-                        show: true,
-                        color: curveColor.withValues(alpha: 0.12),
-                      ),
-                      dotData: const FlDotData(show: false),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSpeedAccuracyCard({
-    required SpeedAccuracyEnvelope envelope,
-    required Color textPrimary,
-    required Color textSecondary,
-    required Color border,
-  }) {
-    const tradeColor = Color(0xFFF59E0B);
-    final flowPct = (envelope.flowRatio * 100).round();
-
-    return CogniCard(
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'NON-LINEAR SPEED-ACCURACY TRADEOFF',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.4,
-                        color: textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      'Yerkes-Dodson Sigmoidal Envelope (RT ms vs Accuracy %)',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              _pillBadge('$flowPct% Flow Zone', const Color(0xFF10B981)),
-            ],
-          ),
-          const SizedBox(height: AppTheme.s16),
-          SizedBox(
-            height: 175,
-            child: LineChart(
-              LineChartData(
-                minX: envelope.minX,
-                maxX: envelope.maxX,
-                minY: 30,
-                maxY: 102,
-                gridData: FlGridData(
-                  show: true,
-                  drawVerticalLine: true,
-                  horizontalInterval: 20,
-                  getDrawingHorizontalLine: (_) => FlLine(color: border.withValues(alpha: 0.55), strokeWidth: 1),
-                  getDrawingVerticalLine: (_) => FlLine(color: border.withValues(alpha: 0.35), strokeWidth: 1),
-                ),
-                titlesData: FlTitlesData(
-                  topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                  leftTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      interval: 20,
-                      reservedSize: 36,
-                      getTitlesWidget: (val, _) => Text(
-                        '${val.toInt()}%',
-                        style: TextStyle(color: textSecondary, fontSize: 10),
-                      ),
-                    ),
-                  ),
-                  bottomTitles: AxisTitles(
-                    sideTitles: SideTitles(
-                      showTitles: true,
-                      interval: max(80.0, ((envelope.maxX - envelope.minX) / 4).roundToDouble()),
-                      getTitlesWidget: (val, _) => Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Text(
-                          '${val.toInt()}ms',
-                          style: TextStyle(color: textSecondary, fontSize: 10),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                borderData: FlBorderData(show: false),
-                lineBarsData: [
-                  // Smooth non-linear sigmoidal frontier curve
-                  if (envelope.curveSpots.isNotEmpty)
-                    LineChartBarData(
-                      spots: envelope.curveSpots,
-                      isCurved: true,
-                      curveSmoothness: 0.35,
-                      color: tradeColor,
-                      barWidth: 2.8,
-                      belowBarData: BarAreaData(
-                        show: true,
-                        color: tradeColor.withValues(alpha: 0.10),
-                      ),
-                      dotData: const FlDotData(show: false),
-                    ),
-                  // Observed session scatter points
-                  if (envelope.scatterSpots.isNotEmpty)
-                    LineChartBarData(
-                      spots: envelope.scatterSpots,
-                      show: true,
-                      barWidth: 0,
-                      color: Colors.transparent,
-                        dotData: FlDotData(
-                        show: true,
-                        getDotPainter: (spot, _, _, _) {
-                          final inFlow = spot.x >= 300 && spot.x <= 750 && spot.y >= 80;
-                          return FlDotCirclePainter(
-                            radius: 4.2,
-                            color: inFlow ? const Color(0xFF10B981) : const Color(0xFF6366F1),
-                            strokeWidth: 1.4,
-                            strokeColor: Colors.white,
-                          );
-                        },
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDomainRadarCard({
-    required List<double> domainScores,
-    required Color textPrimary,
-    required Color textSecondary,
-    required Color border,
-  }) {
-    const radarColor = Color(0xFF8B5CF6);
-    const labels = [
-      'Stroop\nInhibition',
-      'Memory\nMatrix',
-      'Speed\nTap',
-      'Focus\nRadar',
-      'Logic\nFlow',
-    ];
-
-    return CogniCard(
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                '5-DOMAIN COGNITIVE RADAR',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.4,
-                  color: textSecondary,
-                ),
-              ),
-              _pillBadge('MULTI-DOMAIN', radarColor),
-            ],
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 220,
-            child: RadarChart(
-              RadarChartData(
-                radarShape: RadarShape.polygon,
-                tickCount: 4,
-                ticksTextStyle: TextStyle(color: textSecondary.withValues(alpha: 0.7), fontSize: 9),
-                tickBorderData: BorderSide(color: border.withValues(alpha: 0.7), width: 1),
-                gridBorderData: BorderSide(color: border.withValues(alpha: 0.8), width: 1),
-                radarBorderData: BorderSide(color: radarColor.withValues(alpha: 0.4), width: 1.5),
-                titlePositionPercentageOffset: 0.18,
-                titleTextStyle: TextStyle(
-                  color: textPrimary,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-                getTitle: (index, angle) => RadarChartTitle(text: labels[index]),
-                dataSets: [
-                  RadarDataSet(
-                    fillColor: radarColor.withValues(alpha: 0.22),
-                    borderColor: radarColor,
-                    borderWidth: 2.2,
-                    entryRadius: 3.5,
-                    dataEntries: domainScores
-                        .map((score) => RadarEntry(value: score))
-                        .toList(),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMlBenchmarksCard({
-    required List<MlModelBenchmark> benchmarks,
-    required Color textPrimary,
-    required Color textSecondary,
-    required Color border,
-  }) {
-    return CogniCard(
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'ML ADAPTIVE ENGINE (5-FOLD CV)',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.4,
-                  color: textSecondary,
-                ),
-              ),
-              _pillBadge('STACKING', const Color(0xFF6366F1)),
-            ],
-          ),
-          const SizedBox(height: 12),
-          ...benchmarks.map((b) {
-            final isTop = b.modelName.contains('Stacking');
-            final barColor = isTop
-                ? const Color(0xFF6366F1)
-                : (b.isNonlinear ? const Color(0xFF06B6D4) : textSecondary);
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Text(
-                          b.modelName,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: isTop ? FontWeight.w700 : FontWeight.w500,
-                            color: textPrimary,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      Text(
-                        'CV ${b.cvMean.toStringAsFixed(1)}% · AUC ${b.rocAuc.toStringAsFixed(1)}%',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: barColor,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: LinearProgressIndicator(
-                      value: (b.cvMean / 100.0).clamp(0.0, 1.0),
-                      minHeight: 6,
-                      backgroundColor: border.withValues(alpha: 0.4),
-                      valueColor: AlwaysStoppedAnimation<Color>(barColor),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }),
-        ],
-      ),
-    );
-  }
-
-  Widget _pillBadge(String text, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(AppTheme.radiusPill),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w800,
-          color: color,
-        ),
-      ),
-    );
-  }
-
-  Widget _legendDot(Color color, String label) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 8,
-          height: 8,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 5),
-        Text(
-          label,
-          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF64748B)),
-        ),
-      ],
     );
   }
 
