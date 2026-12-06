@@ -4,6 +4,7 @@ import 'dart:io' show Platform;
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'local_rag_engine.dart';
 
 class RagSource {
   final int number;
@@ -44,6 +45,7 @@ class RagResponse {
   final String? errorMessage;
   final int? statusCode;
   final bool isNetworkError;
+  final bool isOnDeviceFallback;
 
   const RagResponse({
     required this.isSuccess,
@@ -52,6 +54,7 @@ class RagResponse {
     this.errorMessage,
     this.statusCode,
     this.isNetworkError = false,
+    this.isOnDeviceFallback = false,
   });
 
   factory RagResponse.success({
@@ -63,6 +66,7 @@ class RagResponse {
       answer: answer,
       sources: sources,
       isNetworkError: false,
+      isOnDeviceFallback: false,
     );
   }
 
@@ -84,6 +88,7 @@ class RagResponse {
 
 class RagService {
   static const String _prefKeyBaseUrl = 'cogni_backend_base_url';
+  static const String defaultLanUrl = 'http://10.96.155.113:8001';
   static String? _cachedBaseUrl;
 
   @visibleForTesting
@@ -98,7 +103,7 @@ class RagService {
   }
 
   /// Returns the appropriate default URL depending on the platform.
-  /// Android emulator uses 10.0.2.2; Web, desktop, and iOS simulator use 127.0.0.1.
+  /// Android tries Emulator host (10.0.2.2) then LAN Wi-Fi host; Web & desktop use 127.0.0.1.
   static String getDefaultBaseUrl() {
     if (kIsWeb) {
       return 'http://127.0.0.1:8001';
@@ -111,7 +116,6 @@ class RagService {
     return 'http://127.0.0.1:8001';
   }
 
-  /// Get the configured or default base URL.
   static Future<String> getBaseUrl() async {
     if (_cachedBaseUrl != null) return _cachedBaseUrl!;
     try {
@@ -126,7 +130,6 @@ class RagService {
     return _cachedBaseUrl!;
   }
 
-  /// Save a custom base URL (e.g. for testing on physical devices via Wi-Fi IP).
   static Future<void> setBaseUrl(String url) async {
     final clean = url.trim().replaceAll(RegExp(r'/+$'), '');
     _cachedBaseUrl = clean;
@@ -136,7 +139,6 @@ class RagService {
     } catch (_) {}
   }
 
-  /// Reset to default platform URL.
   static Future<void> resetBaseUrl() async {
     _cachedBaseUrl = getDefaultBaseUrl();
     try {
@@ -145,7 +147,6 @@ class RagService {
     } catch (_) {}
   }
 
-  /// Build ordered candidate base URLs so stale saved settings or loopback aliases recover automatically.
   static List<String> _candidateUrls(String base) {
     final candidates = <String>[base];
     if (base.contains('127.0.0.1')) {
@@ -153,6 +154,12 @@ class RagService {
     } else if (base.contains('localhost')) {
       candidates.add(base.replaceFirst('localhost', '127.0.0.1'));
     }
+    try {
+      if (!kIsWeb && Platform.isAndroid && !candidates.contains(defaultLanUrl)) {
+        candidates.add(defaultLanUrl);
+      }
+    } catch (_) {}
+
     final def = getDefaultBaseUrl();
     if (!candidates.contains(def)) {
       candidates.add(def);
@@ -163,12 +170,11 @@ class RagService {
     return candidates;
   }
 
-  /// Probes an individual base URL to see if it responds with HTTP 200.
   static Future<bool> _probeHealth(String base) async {
     final client = _getClient();
     try {
       final uri = Uri.parse('$base/');
-      final res = await client.get(uri).timeout(const Duration(seconds: 3));
+      final res = await client.get(uri).timeout(const Duration(seconds: 2));
       return res.statusCode == 200;
     } catch (_) {
       return false;
@@ -177,7 +183,7 @@ class RagService {
     }
   }
 
-  /// Check whether the Cogni FastAPI backend is online, with automatic fallback.
+  /// Check whether the live FastAPI backend is reachable.
   static Future<bool> checkHealth() async {
     final base = await getBaseUrl();
     for (final candidate in _candidateUrls(base)) {
@@ -189,7 +195,6 @@ class RagService {
     return false;
   }
 
-  /// Internal HTTP query execution.
   static Future<RagResponse> _performQuery(
     String base,
     String trimmed, {
@@ -212,7 +217,7 @@ class RagService {
             },
             body: jsonEncode(payload),
           )
-          .timeout(const Duration(seconds: 45));
+          .timeout(const Duration(seconds: 40));
 
       if (response.statusCode == 200) {
         final decoded =
@@ -234,14 +239,12 @@ class RagService {
         final detail = decoded?['detail']?.toString() ??
             'Research assistant temporarily unavailable. Ensure GEMINI_API_KEY is configured on the backend server.';
         return RagResponse.failure(
-          message:
-              '$detail\n\n(Tip: Check backend/.env contains a valid GEMINI_API_KEY)',
+          message: '$detail\n\n(Tip: Check backend/.env contains a valid GEMINI_API_KEY)',
           statusCode: 503,
         );
       } else {
         return RagResponse.failure(
-          message:
-              'Server error (status ${response.statusCode}): ${response.body}',
+          message: 'Server error (status ${response.statusCode}): ${response.body}',
           statusCode: response.statusCode,
         );
       }
@@ -250,7 +253,8 @@ class RagService {
     }
   }
 
-  /// Query the PubMed RAG cognitive assistant.
+  /// Query Live FastAPI RAG, automatically falling back to the bundled 314-study on-device index
+  /// when running standalone in an APK without a reachable backend server.
   static Future<RagResponse> queryResearch(
     String question, {
     List<Map<String, String>>? history,
@@ -262,7 +266,6 @@ class RagService {
 
     final base = await getBaseUrl();
     final candidates = _candidateUrls(base);
-    Object? lastError;
 
     for (final candidate in candidates) {
       try {
@@ -272,19 +275,23 @@ class RagService {
       } on TimeoutException {
         return RagResponse.failure(
           message:
-              'The request timed out. Generating scientific responses with Gemini may take a moment. Please verify your internet connection and backend status.',
+              'The request timed out. Generating scientific responses with Gemini may take a moment.',
           isNetworkError: true,
         );
-      } catch (e) {
-        lastError = e;
+      } catch (_) {}
+    }
+
+    // Live backend unreachable -> seamlessly answer via bundled 314-study On-Device PubMed Index
+    if (clientOverride == null) {
+      final localRes = await LocalRagEngine.query(trimmed);
+      if (localRes.isSuccess) {
+        return localRes;
       }
     }
 
     return RagResponse.failure(
-      message: 'Could not connect to Cogni backend at $base.\n\n'
-          'To start automatically, launch the app with "run_chrome.bat" or "run_windows.bat", '
-          'or run "backend\\start_backend.bat".\n\n'
-          'Details: $lastError',
+      message: 'Could not reach live Cogni backend at $base.\n'
+          'If using APK on Wi-Fi/Hotspot, open Settings and enter http://<Laptop-IP>:8001.',
       isNetworkError: true,
     );
   }
@@ -297,7 +304,6 @@ class RagService {
     }
   }
 
-  /// Preset scientific prompts curated for cognitive training & viva defense.
   static const List<String> starterPrompts = [
     'Why does the Stroop effect cause cognitive interference?',
     'How does adaptive ML difficulty improve neuroplasticity?',

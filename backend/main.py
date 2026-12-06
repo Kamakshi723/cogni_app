@@ -1,34 +1,50 @@
-
+import json
 import os
 import threading
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
+
 try:
     from dotenv import load_dotenv
+
     load_dotenv(Path(__file__).resolve().parent / ".env", override=True)
     load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=True)
 except Exception:
     pass
 
-from fastapi import HTTPException
-from pydantic import BaseModel, Field
-from rag.rag_pipeline import answer_question
-from rag.retriever import warmup as warmup_rag, get_corpus_stats
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi import FastAPI
-from typing import Literal
-from contextlib import asynccontextmanager
+from pydantic import BaseModel, Field
 
-from ml.game_performance import evaluate_game
-from ml.nonlinear_analytics import analyze_session_curves
-from ml.train_models import BENCHMARKS_PATH
-from database.db import initialize_database, save_cognitive_session
+from database.db import get_connection, initialize_database, save_cognitive_session
+
+BENCHMARKS_PATH = Path(__file__).resolve().parent / "ml" / "artifacts" / "model_benchmarks.json"
+
+_warmup_state = {"ready": False, "corpus_count": 0, "error": None}
+
+
+def _background_warmup():
+    """Preload heavy ML/RAG libraries AFTER Uvicorn has already bound port 8001."""
+    try:
+        from rag.retriever import warmup as warmup_rag
+
+        stats = warmup_rag()
+        _warmup_state["corpus_count"] = stats.get("corpus_count", 0)
+        _warmup_state["ready"] = bool(stats.get("model_loaded", False))
+        from ml.adaptive_difficulty import _load_model
+
+        _load_model()
+        print("Background RAG & ML warmup complete!", flush=True)
+    except Exception as exc:
+        _warmup_state["error"] = str(exc)
+        print(f"Background warmup warning: {exc}", flush=True)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     initialize_database()
-    # Warm up embeddings + vector store in background so port 8001 binds immediately
-    threading.Thread(target=warmup_rag, daemon=True).start()
+    threading.Thread(target=_background_warmup, daemon=True).start()
     yield
 
 
@@ -51,33 +67,31 @@ class GameResult(BaseModel):
     response_time: float = Field(gt=0)
     difficulty: Literal["Easy", "Medium", "Hard"]
     baseline_time: float = Field(gt=0)
-
-    # Optional so existing Flutter requests still work.
     session_id: str | None = Field(default=None, min_length=1)
 
 
 @app.get("/")
 def home():
-    stats = get_corpus_stats()
     return {
         "message": "Cogni Backend is running successfully!",
-        "rag_ready": stats.get("ready", False),
-        "corpus_count": stats.get("corpus_count", 0),
+        "rag_ready": _warmup_state["ready"],
+        "corpus_count": _warmup_state["corpus_count"],
     }
 
 
 @app.get("/health")
 def health():
-    stats = get_corpus_stats()
     return {
         "status": "ok",
-        "rag_ready": stats.get("ready", False),
-        "corpus_count": stats.get("corpus_count", 0),
+        "rag_ready": _warmup_state["ready"],
+        "corpus_count": _warmup_state["corpus_count"],
     }
 
 
 @app.post("/evaluate-game")
 def evaluate_game_endpoint(result: GameResult):
+    from ml.game_performance import evaluate_game
+
     evaluation = evaluate_game(
         accuracy=result.accuracy,
         response_time=result.response_time,
@@ -85,7 +99,6 @@ def evaluate_game_endpoint(result: GameResult):
         baseline_time=result.baseline_time,
     )
 
-    # Save only when Flutter supplies a session ID.
     if result.session_id is not None:
         save_cognitive_session(
             session_id=result.session_id,
@@ -99,10 +112,9 @@ def evaluate_game_endpoint(result: GameResult):
 
     return evaluation
 
+
 @app.get("/cognitive-history")
 def get_cognitive_history():
-    from database.db import get_connection
-
     with get_connection() as connection:
         rows = connection.execute(
             """
@@ -120,9 +132,7 @@ def get_cognitive_history():
             """
         ).fetchall()
 
-    return {
-        "sessions": [dict(row) for row in rows]
-    }
+    return {"sessions": [dict(row) for row in rows]}
 
 
 class NonLinearCurvesRequest(BaseModel):
@@ -133,6 +143,8 @@ class NonLinearCurvesRequest(BaseModel):
 
 @app.post("/analytics/non-linear-curves")
 def non_linear_curves(payload: NonLinearCurvesRequest):
+    from ml.nonlinear_analytics import analyze_session_curves
+
     return analyze_session_curves(
         scores=payload.scores,
         median_rts=payload.median_rts,
@@ -142,7 +154,6 @@ def non_linear_curves(payload: NonLinearCurvesRequest):
 
 @app.get("/analytics/model-metrics")
 def get_model_metrics():
-    import json
     if not BENCHMARKS_PATH.exists():
         raise HTTPException(status_code=404, detail="Model benchmarks not trained yet.")
     with open(BENCHMARKS_PATH, "r", encoding="utf-8") as f:
@@ -159,18 +170,14 @@ def rag_query(request: RAGQuery):
     question = request.question.strip()
 
     if not question:
-        raise HTTPException(
-            status_code=400,
-            detail="Question cannot be empty."
-        )
+        raise HTTPException(status_code=400, detail="Question cannot be empty.")
 
     if len(question) > 1000:
-        raise HTTPException(
-            status_code=400,
-            detail="Question is too long."
-        )
+        raise HTTPException(status_code=400, detail="Question is too long.")
 
     try:
+        from rag.rag_pipeline import answer_question
+
         result = answer_question(question, history=request.history)
         return result
 
@@ -183,7 +190,4 @@ def rag_query(request: RAGQuery):
             detail_msg = "The configured GEMINI_API_KEY is invalid. Please check your key from Google AI Studio."
         else:
             detail_msg = f"Research assistant error: {err_str}"
-        raise HTTPException(
-            status_code=503,
-            detail=detail_msg
-        )
+        raise HTTPException(status_code=503, detail=detail_msg)

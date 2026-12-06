@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../services/local_rag_engine.dart';
 import '../services/rag_service.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_theme.dart';
@@ -41,6 +42,7 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
   bool _isLoading = false;
   bool _isCheckingHealth = false;
   bool? _isBackendOnline;
+  bool _hasOnDeviceIndex = false;
   String _currentBaseUrl = '';
   Timer? _reconnectTimer;
 
@@ -92,9 +94,11 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
 
   Future<void> _initBackendStatus() async {
     final base = await RagService.getBaseUrl();
+    final hasLocal = await LocalRagEngine.ensureLoaded();
     if (!mounted) return;
     setState(() {
       _currentBaseUrl = base;
+      _hasOnDeviceIndex = hasLocal;
       _isCheckingHealth = true;
     });
 
@@ -186,7 +190,7 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
     setState(() {
       _isLoading = false;
       if (response.isSuccess) {
-        _isBackendOnline = true;
+        _isBackendOnline = !response.isOnDeviceFallback;
         _messages.add(
           ChatMessage(
             text: response.answer,
@@ -269,11 +273,15 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
                 runSpacing: 6,
                 children: [
                   ActionChip(
+                    label: const Text('Wi-Fi LAN (10.96.155.113)'),
+                    onPressed: () => controller.text = RagService.defaultLanUrl,
+                  ),
+                  ActionChip(
                     label: const Text('Localhost (127.0.0.1)'),
                     onPressed: () => controller.text = 'http://127.0.0.1:8001',
                   ),
                   ActionChip(
-                    label: const Text('Android (10.0.2.2)'),
+                    label: const Text('Android Emulator (10.0.2.2)'),
                     onPressed: () => controller.text = 'http://10.0.2.2:8001',
                   ),
                 ],
@@ -350,7 +358,7 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
                     color: _isBackendOnline == true
                         ? AppColors.correctGreen
                         : (_isBackendOnline == false
-                            ? AppColors.errorRed
+                            ? (_hasOnDeviceIndex ? const Color(0xFF06B6D4) : AppColors.errorRed)
                             : Colors.amber),
                   ),
                 ),
@@ -360,7 +368,9 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
                       ? 'Checking backend...'
                       : (_isBackendOnline == true
                           ? 'Online (RAG Active)'
-                          : 'Backend Offline'),
+                          : (_hasOnDeviceIndex
+                              ? 'On-Device RAG Active (${LocalRagEngine.corpusCount} Studies)'
+                              : 'Backend Offline')),
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w500,
@@ -398,19 +408,31 @@ class _ResearchAssistantScreenState extends State<ResearchAssistantScreen> {
       body: SafeArea(
         child: Column(
           children: [
-            // Backend offline alert banner if needed
+            // Status banner when running in built-in standalone on-device mode
             if (_isBackendOnline == false)
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                color: AppColors.errorRed.withValues(alpha: 0.12),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                color: _hasOnDeviceIndex
+                    ? const Color(0xFF06B6D4).withValues(alpha: 0.12)
+                    : AppColors.errorRed.withValues(alpha: 0.12),
                 child: Row(
                   children: [
-                    const Icon(Icons.warning_amber_rounded, size: 18, color: AppColors.errorRed),
+                    Icon(
+                      _hasOnDeviceIndex ? Icons.auto_awesome_rounded : Icons.warning_amber_rounded,
+                      size: 18,
+                      color: _hasOnDeviceIndex ? const Color(0xFF0891B2) : AppColors.errorRed,
+                    ),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Backend offline. Use run_chrome.bat / start_backend.bat (retrying automatically...)',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: AppColors.errorRed),
+                        _hasOnDeviceIndex
+                            ? 'On-Device Mode: Answering with ${LocalRagEngine.corpusCount} built-in PubMed studies. Connect Wi-Fi server for Gemini.'
+                            : 'Backend offline. Use run_chrome.bat / start_backend.bat (retrying...)',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          color: _hasOnDeviceIndex ? const Color(0xFF0E7490) : AppColors.errorRed,
+                        ),
                       ),
                     ),
                     TextButton(
